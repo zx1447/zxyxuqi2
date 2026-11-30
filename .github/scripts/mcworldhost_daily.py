@@ -466,6 +466,7 @@ def main():
 
         # ---------- 2. renew at 500 ----------
         bought = None
+        stopgap_bought = False
         import datetime as _dt
         try:
             expiry = _dt.datetime.fromisoformat(st["runtime_expires"].replace("Z", "+00:00"))
@@ -504,7 +505,9 @@ def main():
                     log(f"runtime expires in {hours_left:.1f}h and balance<{buy_at}: buying 24h stopgap")
                     ok24, bal24 = buy(page, "runtime_24h", ids)
                     if ok24:
-                        log(f"bought runtime_24h OK, balance now {bal24 if bal24 is not None else '?'}")
+                        stopgap_bought = True
+                        log(f"bought runtime_24h OK, balance now {bal24 if bal24 is not None else '?'}"
+                            "；本轮稍后会探测 AFK 是否随 runtime 恢复")
                     page.reload(wait_until="domcontentloaded")
                     st = read_state(page)
                     balance = st.get("balance", balance)
@@ -527,6 +530,9 @@ def main():
                 log(f"afk nav failed: {type(exc).__name__}")
             if "/dashboard/afk" not in page.url:
                 log(f"AFK 页已下线（重定向到 {page.url}），收入只剩每日签到；若站点恢复挂机页会自动重新挂")
+                if stopgap_bought:
+                    log("::warning::刚买完 24h 但 AFK 页仍未恢复——该入口连过期账号的门都进不去，"
+                        "请把 MCWH_BUY_24H_STOPGAP 改回 0 专心攒 500")
             else:
                 log("AFK 页回来了！挂机开跑（标签页开着即计币）")
                 deadline = time.time() + max_minutes * 60
