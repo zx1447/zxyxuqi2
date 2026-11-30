@@ -28,6 +28,7 @@
   · AFK 挂到本轮工作流结束（默认 5 小时 = 300 分钟）
   · 每个会话 20 分钟，之后休息 44 分钟，再开下一个（20 + 44 = 64 分钟一个循环）
   · 每次 afk/start 都要一个新的 Turnstile token → 循环里按需产（job 里已装 Chromium）
+  · 会话里每 4 分钟主动重报一次 adcheck，防止 14~15 分钟的 adblock 复核把会话判死（451）
   · 续期只在服务器剩余 ≤48 小时（=最后 2 天）且余额够时才发请求
 
 环境变量：
@@ -229,15 +230,29 @@ def run_afk(ax, minutes):
     t0 = time.time()
     last = ses
     got451 = 0
+    last_adcheck = time.time()
     while time.time() - t0 < minutes * 60:
         time.sleep(30)
+        # 每 4 分钟主动重报一次 adcheck：站点约 14~15 分钟会再复核广告拦截，
+        # 验证过期就会 beat 451 并把会话判 endReason=adblock（之前每轮只剩约 15 分钟/+4 coins）。
+        # 提前刷新验证，让复核一直通过，单会话跑满 20 分钟/+8 coins。
+        if time.time() - last_adcheck >= 240:
+            ax.api("/api/adcheck", "POST", {"blocked": False})
+            last_adcheck = time.time()
+            log("  主动重报 adcheck（防 451 复核）")
         st, d = ax.api("/api/afk/beat", "POST", {"id": sid})
         if st == 451 and (d.get("adblock") or "ad blocker" in str(d.get("error", ""))):
             got451 += 1
             ax.api("/api/adcheck", "POST", {"blocked": False})
+            last_adcheck = time.time()
             log(f"  beat 451（adblock 复核，第 {got451} 次）→ 重报 adcheck 后重试")
             time.sleep(3)
             st, d = ax.api("/api/afk/beat", "POST", {"id": sid})
+            # 451 后会话若已判死，直接收尾进下一轮，不再死磕
+            if st == 200 and d.get("ended"):
+                last = d
+                log(f"  会话已结束：{d.get('endReason')}（451 后）")
+                break
         if st != 200:
             log(f"  beat {st} {str(d)[:160]}")
             return last.get("earned", 0), last.get("balance"), f"beat-{st}"
