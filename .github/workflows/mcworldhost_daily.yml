@@ -11,7 +11,7 @@ concurrency:
 jobs:
   daily:
     runs-on: ubuntu-24.04
-    timeout-minutes: 360
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:
@@ -24,7 +24,8 @@ jobs:
           python -m pip install --quiet playwright==1.58.0
           python -m playwright install --with-deps chromium
           sudo apt-get update -qq && sudo apt-get install -y -qq xvfb
-      # 保留既有 WARP / 订阅后备出口；AFK 已恢复（2026-11-30）用于刷币续期。
+      # AFK 页已被站点 2026-11-26 改版下线（重定向回 /dashboard），收入只剩每日
+      # 签到；脚本会自动探测，站点若恢复挂机页，把 MCWH_AFK_ENABLED 改回 true。
       - name: Start WARP egress
         run: |
           set -e
@@ -79,14 +80,14 @@ jobs:
           done
           if [ "$ok" != 1 ]; then echo '::error::WARP 与订阅隧道都不可用；不回退直连'; exit 1; fi
           echo '订阅隧道连通（注意：该出口可能拿不到广告积分，仅保登录/签到）'
-      - name: Daily claim + AFK farm + renew
+      - name: Daily claim + renew check
         env:
           MCWH_EMAIL: ${{ secrets.MCWH_EMAIL }}
           MCWH_PASSWORD: ${{ secrets.MCWH_PASSWORD }}
           MCWH_PROXY: ${{ env.WARP_OK == '1' && 'socks5://127.0.0.1:40000' || 'socks5://127.0.0.1:17891' }}
           MCWH_BUY_7D_AT: '500'
-          MCWH_AFK_ENABLED: 'true'
-          MCWH_AFK_MAX_MINUTES: '300'
+          MCWH_AFK_ENABLED: 'false'
+          MCWH_AFK_MAX_MINUTES: '60'
         run: python .github/scripts/mcworldhost_daily.py
       - name: Upload snapshots
         if: always()
