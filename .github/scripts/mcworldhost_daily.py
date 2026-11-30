@@ -1,7 +1,9 @@
-"""MCWorldHost 每日签到与续期检查；AFK 默认暂停。
+"""MCWorldHost 每日签到 → 挂 AFK 刷币 → 够 500 就买 7 天续期。
 
-恢复 AFK 前需由用户明确同意。签到通过刷新后的 claimed 状态核验；
-续期只允许 runtime_7d 和 runtime_24h，沿用现有判断，不伪造广告状态。
+2026-11-30：服务器运行时间已耗尽（剩 -87h，余额 78/500），按用户指示恢复
+AFK 收入（WARP 出口 + 真实广告展示，实测约 +3 币/分钟，日上限 500）。
+签到通过刷新后的 claimed 状态核验；续期只允许 runtime_7d / runtime_24h，
+不伪造广告状态。
 """
 import json
 import os
@@ -17,7 +19,7 @@ BASE = "https://mcworldhost.de"
 COINS_PAGE = "/dashboard/coins"
 AFK_PAGE = "/dashboard/afk"
 RELOAD_EVERY = 240      # 站点要求每 5 分钟刷新一次以重新 arm
-DEFAULT_MAX_MINUTES = 8
+DEFAULT_MAX_MINUTES = 300
 DAY_CAP = 500
 
 # Next.js server-action id 是部署指纹的一部分：站点每次重新部署都会换 id
@@ -354,9 +356,9 @@ def buy(page, item_id, ids, cost_cache=None):
 def main():
     email = os.environ.get("MCWH_EMAIL", "").strip()
     password = os.environ.get("MCWH_PASSWORD", "")
-    max_minutes = min(8.0, max(0.0, float(os.environ.get("MCWH_AFK_MAX_MINUTES", DEFAULT_MAX_MINUTES))))
+    max_minutes = min(330.0, max(0.0, float(os.environ.get("MCWH_AFK_MAX_MINUTES", DEFAULT_MAX_MINUTES))))
     buy_at = int(os.environ.get("MCWH_BUY_7D_AT", "500"))
-    afk_enabled = os.environ.get("MCWH_AFK_ENABLED", "false").strip().lower() in ("1", "true", "yes")
+    afk_enabled = os.environ.get("MCWH_AFK_ENABLED", "true").strip().lower() in ("1", "true", "yes")
     if not email or not password:
         log("Missing MCWH_EMAIL / MCWH_PASSWORD.")
         return 2
@@ -448,7 +450,7 @@ def main():
             if buy_at - balance > 0:
                 log("::warning::余额不足 500，未续期；运行时间耗尽后服务器会被停用")
 
-        # ---------- 3. AFK 默认暂停，签到和续期检查照常 ----------
+        # ---------- 3. AFK 挂机刷币（真实广告展示，日上限 500） ----------
         afk_ok = True
         if afk_enabled:
             deadline = time.time() + max_minutes * 60
@@ -458,7 +460,22 @@ def main():
                 log(f"::error::AFK did not show verified credit growth (ad markers seen in page: {max_ad})")
                 afk_ok = False
         else:
-            log("⏸ AFK 已暂停，本轮不进入挂机页")
+            log("⏸ AFK 已暂停（MCWH_AFK_ENABLED=false），本轮不进入挂机页")
+
+        # ---------- 4. 挂机攒够 500 → 立刻买 7 天（不等下一轮 cron） ----------
+        st = read_state(page)
+        balance = st.get("balance", balance)
+        if bought is None and balance >= buy_at and st.get("runtime_7d_locked") is False:
+            log(f"post-AFK balance {balance} >= {buy_at}: buying 7 days runtime...")
+            ok, bal = buy(page, "runtime_7d", ids)
+            if ok:
+                bought = bal if bal is not None else "?"
+                log(f"bought runtime_7d OK, balance now {bought}")
+            else:
+                log("::warning::post-AFK buy failed; AutoRenew patrol will retry in ≤6h")
+            page.reload(wait_until="domcontentloaded")
+            st = read_state(page)
+            balance = st.get("balance", balance)
 
         final = read_state(page)
         log("================ REPORT ================")
