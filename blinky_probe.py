@@ -74,7 +74,7 @@ def start_xray():
                      stderr=open("/tmp/blinky_xray.log", "wb"), start_new_session=True)
     time.sleep(3)
     proxy = "socks5h://127.0.0.1:40000"
-    log("🛡️ 家宽 VLESS 出口已拉起")
+    log("🛡️ 本地 VLESS 进程已启动，实际出口连通性尚未确认")
     return {"http": proxy, "https": proxy}
 
 

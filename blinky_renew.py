@@ -110,8 +110,11 @@ def ensure_running(s):
             log('✅ 已在运行')
             return True
     except Exception as exc:
-        status = '?'
-        log(f'⚠️ 运行状态读取失败: {type(exc).__name__}')
+        log(f'⚠️ 运行状态读取失败: {type(exc).__name__}；不盲目启动')
+        return False
+    if status not in ('offline', 'stopped', 'starting'):
+        log(f'❌ 电源状态 {status} 不明确，不盲目启动')
+        return False
     if status != 'starting':
         try:
             h = xhdr(s, f'/manage/server/{SHORT}/')
@@ -157,14 +160,19 @@ def main():
     try:
         s = bp.session()
         ok, msg = bp.login(s)
+        log(f"直连登录: {'✅' if ok else '❌'} {msg[:120]}")
         if not ok and bp.blocked(msg):
             proxies = bp.start_xray()
             if proxies:
-                s = bp.session(proxies)
-                ok, msg = bp.login(s)
-        log(f"登录: {'✅' if ok else '❌'} {msg[:120]}")
+                try:
+                    s = bp.session(proxies)
+                    ok, msg = bp.login(s)
+                    log(f"兜底出口登录: {'✅' if ok else '❌'} {msg[:120]}")
+                except Exception as exc:
+                    log(f'❌ 兜底出口连接失败: {type(exc).__name__}；未确认代理可用')
+                    return 2
     except Exception as exc:
-        log(f'❌ 登录异常: {type(exc).__name__}')
+        log(f'❌ 直连登录异常: {type(exc).__name__}')
         return 2
     if not ok:
         return 2
