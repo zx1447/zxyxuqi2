@@ -1,0 +1,45 @@
+name: Temporary Blinky Poland node test
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: blinky
+      - run: |
+          pip install -q requests pysocks cryptography
+          mkdir -p "$HOME/.xray"
+          curl -fsSL -o /tmp/xray.zip https://github.com/XTLS/Xray-core/releases/latest/download/Xray-linux-64.zip
+          unzip -qo /tmp/xray.zip -d "$HOME/.xray" && chmod +x "$HOME/.xray/xray"
+      - name: Test specified Poland proxy and read Blinky status
+        env:
+          BLINKY_SUBSCRIPTION_URL: ${{ secrets.BLINKY_SUBSCRIPTION_URL }}
+          BLINKY_USER: ${{ secrets.BLINKY_USER }}
+          BLINKY_PASS: ${{ secrets.BLINKY_PASS }}
+        run: |
+          python3 - <<'PYCODE'
+          import requests,os,base64
+          url=os.environ['BLINKY_SUBSCRIPTION_URL'];resp=requests.get(url,timeout=20);print('SUBSCRIPTION HTTP',resp.status_code,flush=True);resp.raise_for_status()
+          raw=resp.text.strip();lines=[x.strip() for x in raw.splitlines() if x.strip().startswith('vless://')]
+          if not lines:
+              raw=base64.b64decode(raw+'===').decode();lines=[x.strip() for x in raw.splitlines() if x.strip().startswith('vless://')]
+          print('NODES',len(lines),flush=True)
+          if not lines:raise SystemExit(2)
+          os.environ['BLINKY_VLESS_URL']=lines[0]
+          import blinky_probe as p,blinky_renew as b
+          px=p.start_xray()
+          try:
+              r=requests.get('https://www.cloudflare.com/cdn-cgi/trace',proxies=px,timeout=20);vals=dict(x.split('=',1) for x in r.text.splitlines() if '=' in x);print('EGRESS HTTP',r.status_code,'COUNTRY',vals.get('loc','?'),flush=True)
+              if r.status_code!=200 or vals.get('loc')!='PL':print('EGRESS NOT CONFIRMED PL');raise SystemExit(2)
+              s=p.session(px);ok,msg=p.login(s);print('LOGIN',ok,msg[:120],flush=True)
+              if not ok:raise SystemExit(2)
+              x=b.read_renewal(s);print('RENEWAL',x.get('can_renew'),x.get('days_until_expiration'),x.get('expiration_date'),flush=True)
+              state,susp=b.state_of(s);print('POWER',state,'suspended',susp,flush=True)
+          except SystemExit:raise
+          except Exception as e:print('TEST ERROR',type(e).__name__,flush=True);raise SystemExit(2)
+          PYCODE
