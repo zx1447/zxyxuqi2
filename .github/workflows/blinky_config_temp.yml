@@ -1,0 +1,21 @@
+name: Temporary Blinky config validation
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Inspect proxy secret structure without connecting
+        env:
+          BLINKY_VLESS_URL: ${{ secrets.BLINKY_VLESS_URL }}
+          AFK_SUBSCRIPTION_URL: ${{ secrets.AFK_SUBSCRIPTION_URL }}
+        run: |
+          python3 - <<'PYCODE'
+          import os,urllib.parse
+          raw=os.environ['BLINKY_VLESS_URL'].strip();u=urllib.parse.urlsplit(raw);q=urllib.parse.parse_qs(u.query)
+          print('BLINKY SECRET PRESENT',bool(raw),'SCHEME',u.scheme,'HAS HOST',bool(u.hostname),'HAS USER',bool(u.username),'STREAM',q.get('type',[''])[0],'SECURITY',q.get('security',[''])[0],flush=True)
+          print('SAME AS AFK SUBSCRIPTION',bool(raw) and raw==os.environ['AFK_SUBSCRIPTION_URL'].strip(),flush=True)
+          PYCODE
