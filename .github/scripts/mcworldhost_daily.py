@@ -188,19 +188,39 @@ def farm(page, deadline):
             log(f"afk nav failed: {type(exc).__name__}")
             return 0, "nav-failed", 0
         page.wait_for_timeout(12000)
-        st0 = afk_state(page)
-        start = st0.get("balance")
-        log(f"AFK watch started: balance={start}, today={st0.get('earnedToday')}/{st0.get('maxEarnPerDay') or DAY_CAP}, ad_markers={st0.get('_ad_markers')}")
+        try:
+            page.wait_for_selector("text=Balance", timeout=20000)
+        except Exception:
+            pass
+        # 广告包装器报 no-ad 时照站点规则继续挂着（不需要广告曝光），仅诊断
+        try:
+            if page.get_by_text(re.compile(r"no ad blocker", re.I)).count():
+                log("ad wrapper reports no-ad - ignored (tab-open rule); clicking Check again")
+                try:
+                    page.get_by_role("button", name=re.compile(r"check again", re.I)).first.click(timeout=8000)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        start, today0 = read_dom_counters(page)
         if start is None:
-            return 0, "no-balance-readout", st0.get("_ad_markers", 0)
+            # 站点改版后文字读数也拿不到时留证据再退，方便下一轮适配
+            _debug_snapshot(page, "afk_no_balance_readout")
+            try:
+                txt = page.locator("body").inner_text(timeout=8000)
+                log(f"AFK page text head: {txt[:400]!r}")
+            except Exception:
+                pass
+            return 0, "no-balance-readout", 0
+        log(f"AFK watch started: balance={start}, today={today0}/{DAY_CAP}")
         # 开跑就已经满额，直接收工，不用先耗一个周期去发现
-        if st0.get("dayLimitReached") is True or (st0.get("earnedToday") or 0) >= DAY_CAP:
+        if today0 is not None and today0 >= DAY_CAP:
             log("今日 500 币已满 -> 本轮不挂机，等明天")
-            return 0, "day-cap", st0.get("_ad_markers", 0)
+            return 0, "day-cap", 0
 
         last = start
         strikes = 0
-        max_ad = st0.get("_ad_markers", 0)
+        max_ad = 0
         while time.time() < deadline:
             remaining = deadline - time.time()
             if remaining <= 0:
@@ -217,16 +237,9 @@ def farm(page, deadline):
                 except Exception:
                     continue
 
-            st = afk_state(page)
-            max_ad = max(max_ad, st.get("_ad_markers", 0))
-            if st.get("dayLimitReached") is True:
-                log(f"DAILY CAP REACHED: {st.get('earnedToday')}/{st.get('maxEarnPerDay') or DAY_CAP}")
-                log("今日 500 币已满 -> 停手，等明天")
-                return last - start, "day-cap", max_ad
-            today = st.get("earnedToday")
-            b = st.get("balance")
+            b, today = read_dom_counters(page)
             if today is not None and today >= DAY_CAP:
-                log(f"DAILY CAP REACHED: {today}/{DAY_CAP} -> 停手")
+                log(f"DAILY CAP REACHED: {today}/{DAY_CAP} -> 停手，等明天")
                 return last - start, "day-cap", max_ad
 
             if b is None:
@@ -244,7 +257,7 @@ def farm(page, deadline):
                 strikes = 0
             else:
                 strikes += 1
-                log(f"no coins this cycle ({strikes}/{NO_EARN_STRIKES}) - balance {b}, ad_markers={st.get('_ad_markers')}")
+                log(f"no coins this cycle ({strikes}/{NO_EARN_STRIKES}) - balance {b}")
                 if strikes >= NO_EARN_STRIKES:
                     log("NO CREDIT -> give up this run, wait for the next scheduled one")
                     _debug_snapshot(page, "afk_nocredit")
@@ -313,6 +326,24 @@ def afk_counters(page):
     """兼容旧调用：返回 (balance, earned_today)。"""
     st = afk_state(page)
     return st.get("balance"), st.get("earnedToday")
+
+
+def read_dom_counters(page):
+    """Balance/Today 从 AFK 页可见文字解析。
+
+    2026-11-26 改版后 afk_state() 的 RSC 字段读不到了（实证 run#25：
+    fetch /dashboard/afk 里 balance/earnedToday/ad 标记全无），但页面文字
+    仍显示 Balance N / Today X/500。顺带兼容德语字段。
+    """
+    try:
+        text = page.locator("body").inner_text(timeout=10000)
+    except Exception:
+        return None, None
+    m = re.search(r"(?:Balance|Guthaben)\s+(\d+)", text)
+    balance = int(m.group(1)) if m else None
+    m = re.search(r"Today\s+(\d+)\s*/\s*%d" % DAY_CAP, text)
+    today = int(m.group(1)) if m else None
+    return balance, today
 
 
 # 只允许购买的品类：运行时间延长。任何其它商品（RAM/CPU/磁盘/槽位/皮肤/置顶）
