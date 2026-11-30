@@ -1,0 +1,43 @@
+name: Temporary Blinky direct browser diagnostic
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: blinky
+      - run: pip install -q selenium requests cryptography
+      - name: Try login in an ordinary browser without proxy
+        env:
+          BLINKY_USER: ${{ secrets.BLINKY_USER }}
+          BLINKY_PASS: ${{ secrets.BLINKY_PASS }}
+        run: |
+          python3 - <<'PYCODE'
+          import os,time
+          from selenium import webdriver
+          from selenium.webdriver.common.by import By
+          from selenium.webdriver.support.ui import WebDriverWait
+          import blinky_probe as bp,blinky_renew as br
+          opts=webdriver.ChromeOptions();opts.add_argument('--headless=new');opts.add_argument('--no-sandbox');opts.add_argument('--disable-dev-shm-usage');opts.add_argument('--no-proxy-server')
+          d=webdriver.Chrome(options=opts);d.set_page_load_timeout(35)
+          try:
+              d.get(bp.BASE+'/auth/login/');time.sleep(2)
+              text=d.page_source
+              print('BROWSER PAGE TITLE',d.title[:90],'HAS LOGIN FORM',bool(d.find_elements(By.ID,'loginForm')),'HAS ERROR 1012',('1012' in text),flush=True)
+              if not d.find_elements(By.ID,'loginForm'):raise SystemExit(2)
+              d.execute_script("""window._diag=[];const f=window.fetch;window.fetch=async function(...args){const r=await f.apply(this,args);window._diag.push({path:new URL(args[0],location.href).pathname,status:r.status});return r};""")
+              d.find_element(By.ID,'username').send_keys(os.environ['BLINKY_USER']);d.find_element(By.ID,'password').send_keys(os.environ['BLINKY_PASS']);d.find_element(By.ID,'loginBtn').click();time.sleep(12)
+              print('BROWSER LOGIN PATH',__import__('urllib.parse').parse.urlparse(d.current_url).path,'NETWORK',d.execute_script('return window._diag || []'),flush=True)
+              sess=bp.session()
+              for c in d.get_cookies():sess.cookies.set(c['name'],c['value'],domain=c.get('domain'),path=c.get('path','/'))
+              try:
+                  r=br.read_renewal(sess);print('BROWSER RENEWAL',r.get('can_renew'),r.get('expiration_date'),r.get('days_until_expiration'),flush=True)
+                  st,sus=br.state_of(sess);print('BROWSER POWER',st,'suspended',sus,flush=True)
+              except Exception as e:print('BROWSER READ ERROR',type(e).__name__,str(e)[:120],flush=True);raise SystemExit(2)
+          finally:d.quit()
+          PYCODE
