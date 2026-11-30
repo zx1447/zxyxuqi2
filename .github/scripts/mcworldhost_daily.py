@@ -1,9 +1,15 @@
-"""MCWorldHost 每日签到 → 挂 AFK 刷币 → 够 500 就买 7 天续期。
+"""MCWorldHost 每日签到 → 攒币 → 够 500 就买 7 天并启动服务器。
 
-2026-11-30：服务器运行时间已耗尽（剩 -87h，余额 78/500），按用户指示恢复
-AFK 收入（WARP 出口 + 真实广告展示，实测约 +3 币/分钟，日上限 500）。
-签到通过刷新后的 claimed 状态核验；续期只允许 runtime_7d / runtime_24h，
-不伪造广告状态。
+2026-11-30：站点在 2026-11-26 改版时把 AFK 挂机页整个下线（/dashboard/afk
+307 回 /dashboard、侧边栏无入口），收入只剩每日签到，且随连签递增
+（实证 +14/16/18/20）。本脚本策略：
+  1. 每天签到（点击按钮，用刷新后的 claimed 状态核验）；
+  2. 不买 24h 续命（会把攒向 500 的余额抽干；要开就 MCWH_BUY_24H_STOPGAP=1）；
+  3. 余额到 500 且 7d 未锁 → 立买 runtime_7d，随后尽力启动已停机的服务器；
+  4. 每轮 dump coins/shop 页文字，站点再改版能第一时间看出新赚币入口，
+     并打印「按当前每日奖励估算还有几天能买 7 天」。
+只买 runtime_7d / runtime_24h；不伪造任何状态。若站点日后恢复 AFK 页，
+MCWH_AFK_ENABLED=true 会自动重新挂机。
 """
 import json
 import os
@@ -351,6 +357,26 @@ def read_dom_counters(page):
 ALLOWED_ITEMS = {"runtime_7d", "runtime_24h"}
 
 
+def ensure_server_started(page):
+    """尽力启动已停机的服务器（过期后正常是 stopped）：dashboard → Manage → Start/Starten。"""
+    try:
+        page.goto(f"{BASE}/dashboard", wait_until="domcontentloaded")
+        page.wait_for_timeout(5000)
+        page.get_by_role("button", name=re.compile(r"^manage$", re.I)).first.click(timeout=8000)
+        page.wait_for_timeout(6000)
+        page.get_by_role("button", name=re.compile(r"^(start|starten)$", re.I)).first.click(timeout=8000)
+        page.wait_for_timeout(4000)
+        log("server start clicked (best-effort).")
+        return True
+    except Exception as exc:
+        log(f"server start skipped: {type(exc).__name__}: {str(exc)[:120]}")
+        try:
+            page.screenshot(path="mcwh_debug_server_start.png", full_page=True)
+        except Exception:
+            pass
+        return False
+
+
 def claim_daily_by_click(page) -> bool:
     """点 coins 页的签到按钮（页面自己的 JS 知道当前部署的 action id，
     比 POST 硬编码 id 耐改版）。返回是否点到了按钮。"""
@@ -431,6 +457,12 @@ def main():
             log("::error::无法确认今日签到成功")
         balance = st.get("balance", before)
         log(f"balance after daily: {balance}")
+        if balance < buy_at:
+            reward = st.get("daily_reward") or 0
+            if reward > 0:
+                import math
+                log(f"估算：当前每日奖励 {reward} 币，约 {math.ceil((buy_at - balance) / reward)} 天后可买 7 天"
+                    "（连签递增只会更快）")
 
         # ---------- 2. renew at 500 ----------
         bought = None
@@ -446,6 +478,7 @@ def main():
             if ok:
                 bought = bal if bal is not None else "?"
                 log(f"bought runtime_7d OK, balance now {bought}")
+                ensure_server_started(page)
             page.reload(wait_until="domcontentloaded")
             st = read_state(page)
             balance = st.get("balance", balance)
@@ -458,8 +491,9 @@ def main():
             log(f"balance {balance} < {buy_at}; need {need} more coins before renewing.")
             # 保命兜底：运行时间快耗尽又攒不到 500 时，先买 24h 续命（100 币），
             # 否则服务器到期会被停用，届时连签到和挂机都做不了。
+            stopgap = os.environ.get("MCWH_BUY_24H_STOPGAP", "0").strip() == "1"
             exp = st.get("runtime_expires")
-            if exp and balance >= 100:
+            if stopgap and exp and balance >= 100:
                 import datetime as _dt
                 try:
                     t = _dt.datetime.fromisoformat(exp.replace("Z", "+00:00"))
@@ -474,6 +508,8 @@ def main():
                     page.reload(wait_until="domcontentloaded")
                     st = read_state(page)
                     balance = st.get("balance", balance)
+            elif exp and balance >= 100:
+                log("跳过 24h 续命（未开 MCWH_BUY_24H_STOPGAP；买它会抽干攒向 500 的余额），专心攒 7 天")
 
         exp = st.get("runtime_expires")
         if exp:
@@ -481,32 +517,53 @@ def main():
             if buy_at - balance > 0:
                 log("::warning::余额不足 500，未续期；运行时间耗尽后服务器会被停用")
 
-        # ---------- 3. AFK 挂机刷币（真实广告展示，日上限 500） ----------
+        # ---------- 3. 赚币入口检查（AFK 页 2026-11-26 被站点下线） ----------
         afk_ok = True
         if afk_enabled:
-            deadline = time.time() + max_minutes * 60
-            earned, why, max_ad = farm(page, deadline)
-            log(f"AFK earned this run: +{earned} (exit: {why}, ad markers seen: {max_ad})")
-            if why != "day-cap" and (why in ("nav-failed", "no-balance-readout", "no-credit") or earned <= 0):
-                log(f"::error::AFK did not show verified credit growth (ad markers seen in page: {max_ad})")
-                afk_ok = False
+            try:
+                page.goto(f"{BASE}{AFK_PAGE}", wait_until="domcontentloaded")
+                page.wait_for_timeout(6000)
+            except Exception as exc:
+                log(f"afk nav failed: {type(exc).__name__}")
+            if "/dashboard/afk" not in page.url:
+                log(f"AFK 页已下线（重定向到 {page.url}），收入只剩每日签到；若站点恢复挂机页会自动重新挂")
+            else:
+                log("AFK 页回来了！挂机开跑（标签页开着即计币）")
+                deadline = time.time() + max_minutes * 60
+                earned, why, max_ad = farm(page, deadline)
+                log(f"AFK earned this run: +{earned} (exit: {why}, ad markers seen: {max_ad})")
+                if why != "day-cap" and (why in ("nav-failed", "no-balance-readout", "no-credit") or earned <= 0):
+                    log(f"::error::AFK did not show verified credit growth (ad markers seen in page: {max_ad})")
+                    afk_ok = False
         else:
-            log("⏸ AFK 已暂停（MCWH_AFK_ENABLED=false），本轮不进入挂机页")
+            log("AFK farming disabled (MCWH_AFK_ENABLED=false)")
 
-        # ---------- 4. 挂机攒够 500 → 立刻买 7 天（不等下一轮 cron） ----------
+        # ---------- 4. 攒够 500 → 立刻买 7 天并启动服务器（不等下一轮 cron） ----------
         st = read_state(page)
         balance = st.get("balance", balance)
         if bought is None and balance >= buy_at and st.get("runtime_7d_locked") is False:
-            log(f"post-AFK balance {balance} >= {buy_at}: buying 7 days runtime...")
+            log(f"post-farm balance {balance} >= {buy_at}: buying 7 days runtime...")
             ok, bal = buy(page, "runtime_7d", ids)
             if ok:
                 bought = bal if bal is not None else "?"
                 log(f"bought runtime_7d OK, balance now {bought}")
+                ensure_server_started(page)
             else:
-                log("::warning::post-AFK buy failed; AutoRenew patrol will retry in ≤6h")
+                log("::warning::post-farm buy failed; AutoRenew patrol will retry in ≤6h")
             page.reload(wait_until="domcontentloaded")
             st = read_state(page)
             balance = st.get("balance", balance)
+
+        # ---------- 5. 证据 dump：coins/shop 页文字（站点再改版能第一眼看出新赚币入口/价格） ----------
+        for path in (COINS_PAGE, "/dashboard/shop"):
+            try:
+                page.goto(f"{BASE}{path}", wait_until="domcontentloaded")
+                page.wait_for_timeout(4000)
+                txt = page.locator("body").inner_text(timeout=10000)
+                log(f"---- {path} 页面文字 ----")
+                log(txt[:2400])
+            except Exception as exc:
+                log(f"dump {path} failed: {type(exc).__name__}")
 
         final = read_state(page)
         log("================ REPORT ================")
