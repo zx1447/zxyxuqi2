@@ -1,0 +1,38 @@
+name: Temporary Blinky dedicated node diagnosis
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: blinky
+      - run: |
+          pip install -q requests pysocks cryptography
+          mkdir -p "$HOME/.xray"
+          curl -fsSL -o /tmp/xray.zip https://github.com/XTLS/Xray-core/releases/latest/download/Xray-linux-64.zip
+          unzip -qo /tmp/xray.zip -d "$HOME/.xray" && chmod +x "$HOME/.xray/xray"
+      - name: Check dedicated configured VLESS node only
+        env:
+          BLINKY_VLESS_URL: ${{ secrets.BLINKY_VLESS_URL }}
+        run: |
+          python3 - <<'PYCODE'
+          import os,socket,time,requests
+          import blinky_probe as p
+          px=p.start_xray()
+          sock=socket.socket();sock.settimeout(2);print('SOCKS LISTENING',sock.connect_ex(('127.0.0.1',40000))==0,flush=True);sock.close()
+          try:
+              r=requests.get('https://www.cloudflare.com/cdn-cgi/trace',proxies=px,timeout=15);vals=dict(x.split('=',1) for x in r.text.splitlines() if '=' in x);print('PROXY TEST HTTP',r.status_code,'COUNTRY',vals.get('loc','?'),flush=True)
+          except Exception as e:
+              t=str(e).lower();print('PROXY TEST ERROR',type(e).__name__,'REFUSED',('refused' in t),'CLOSED',('closed' in t),'TIMEOUT',('timed out' in t),'SOCKS',('socks' in t),flush=True)
+          try:
+              r=requests.get(p.BASE+'/auth/login/',proxies=px,timeout=15);print('PROXY BLINKY LOGIN PAGE HTTP',r.status_code,'1012',('1012' in r.text),flush=True)
+          except Exception as e:print('PROXY BLINKY ERROR',type(e).__name__,flush=True)
+          try:
+              t=open('/tmp/blinky_xray.log').read().lower();print('XRAY LOG EMPTY',not bool(t.strip()),'DNS_ERROR',('no such host' in t),'CONNECTION_REFUSED',('refused' in t),'INVALID_CONFIG',('failed to start' in t or 'failed to load config' in t),'TIMEOUT',('timeout' in t),flush=True)
+          except OSError:print('XRAY LOG UNAVAILABLE',flush=True)
+          PYCODE
