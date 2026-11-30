@@ -1,0 +1,38 @@
+name: Temporary SkyCastle and Blinky diagnostics
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  sky:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: skycastle
+      - run: pip install -q requests
+      - name: Check SkyCastle account and resources
+        env:
+          SC_DISCORD_TOKEN: ${{ secrets.SC_DISCORD_TOKEN }}
+        run: |
+          rm -f skycastle_state.json
+          python3 skycastle_afk.py --probe
+          rm -f skycastle_state.json
+  blinky:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check public Blinky login page without proxy
+        run: |
+          python3 - <<'PYCODE'
+          import urllib.request,urllib.error
+          url='https://blinky.baltichost.online/auth/login/'
+          req=urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'})
+          try:
+              with urllib.request.urlopen(req,timeout=25) as r:
+                  text=r.read(100000).decode(errors='replace');print('BLINKY DIRECT HTTP',r.status,'LOGIN FORM',('BEGIN PUBLIC KEY' in text),'M.E.O.W',('M.E.O.W' in text),'1012',('1012' in text),flush=True)
+          except urllib.error.HTTPError as e:
+              text=e.read(100000).decode(errors='replace');print('BLINKY DIRECT HTTP',e.code,'M.E.O.W',('M.E.O.W' in text),'1012',('1012' in text),flush=True)
+          except Exception as e:print('BLINKY NETWORK ERROR',type(e).__name__,flush=True)
+          PYCODE
