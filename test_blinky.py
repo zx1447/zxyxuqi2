@@ -1,6 +1,8 @@
+import base64
 import unittest
 from unittest.mock import patch, MagicMock
 import blinky_renew as b
+import blinky_probe as p
 
 class Tests(unittest.TestCase):
     def test_due_on_first_run(self):
@@ -29,5 +31,18 @@ class Tests(unittest.TestCase):
         s=MagicMock();s.post.return_value.status_code=200
         with patch.object(b,'state_of',side_effect=[('offline',False),('running',False)]),patch.object(b,'xhdr',return_value={}),patch.object(b.time,'sleep'):
             self.assertTrue(b.ensure_running(s));s.post.assert_called_once()
+
+class SubscriptionTests(unittest.TestCase):
+    def test_plain_subscription(self):
+        r=MagicMock(status_code=200,text='vless://dummy@invalid.test:443?type=ws')
+        with patch.object(p,'SUBSCRIPTION','http://example.invalid/sub'),patch.object(p.requests,'get',return_value=r):
+            self.assertTrue(p.resolve_vless().startswith('vless://'))
+    def test_base64_subscription(self):
+        text=base64.b64encode(b'vless://dummy@invalid.test:443?type=ws').decode()
+        with patch.object(p,'SUBSCRIPTION','http://example.invalid/sub'),patch.object(p.requests,'get',return_value=MagicMock(status_code=200,text=text)):
+            self.assertTrue(p.resolve_vless().startswith('vless://'))
+    def test_unavailable_subscription_does_not_use_stale_node(self):
+        with patch.object(p,'SUBSCRIPTION','http://example.invalid/sub'),patch.object(p,'VLESS','vless://old@invalid'),patch.object(p.requests,'get',return_value=MagicMock(status_code=503)):
+            self.assertIsNone(p.resolve_vless())
 
 if __name__=='__main__':unittest.main()

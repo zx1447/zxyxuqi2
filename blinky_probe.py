@@ -26,6 +26,7 @@ BASE = "https://blinky.baltichost.online"
 USER = os.environ.get("BLINKY_USER", "").strip()
 PASS = os.environ.get("BLINKY_PASS", "")
 VLESS = os.environ.get("BLINKY_VLESS_URL", "").strip()
+SUBSCRIPTION = os.environ.get("BLINKY_SUBSCRIPTION_URL", "").strip()
 XRAY = os.path.expanduser("~/.xray/xray")
 OUT = "out"
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -44,12 +45,39 @@ def save(name, text):
     return path
 
 
-def start_xray():
-    """拉起 xray（SOCKS 127.0.0.1:40000），复用 nodaroo 的 VLESS 解析方式。"""
-    if not VLESS or not os.path.exists(XRAY):
-        log("⚠️ 无家宽兜底（缺 BLINKY_VLESS_URL 或 xray）")
+def resolve_vless():
+    """优先从专用订阅读最新节点；不记录订阅、节点或响应内容。"""
+    if not SUBSCRIPTION:
+        return VLESS
+    try:
+        r = requests.get(SUBSCRIPTION, timeout=20)
+        if r.status_code != 200:
+            log(f"❌ Blinky 订阅获取失败: HTTP {r.status_code}")
+            return None
+        text = r.text.strip()
+        lines = [line.strip() for line in text.splitlines() if line.strip().startswith("vless://")]
+        if not lines:
+            text = base64.b64decode(text + "===").decode("utf-8")
+            lines = [line.strip() for line in text.splitlines() if line.strip().startswith("vless://")]
+        if not lines:
+            log("❌ Blinky 订阅没有 VLESS 节点")
+            return None
+        return lines[0]
+    except Exception as exc:
+        log(f"❌ Blinky 订阅读取失败: {type(exc).__name__}")
         return None
-    u = urllib.parse.urlparse(VLESS)
+
+
+def start_xray():
+    """拉起 xray（SOCKS 127.0.0.1:40000），使用用户授权的专用节点。"""
+    vless = resolve_vless()
+    if not vless or not os.path.exists(XRAY):
+        log("⚠️ 无可用家宽配置或缺少 xray")
+        return None
+    u = urllib.parse.urlparse(vless)
+    if u.scheme != 'vless' or not u.hostname or not u.username:
+        log("❌ Blinky VLESS 节点配置格式无效")
+        return None
     q = urllib.parse.parse_qs(u.query)
     outbound = {
         "protocol": "vless",
