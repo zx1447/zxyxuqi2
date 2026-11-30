@@ -35,7 +35,7 @@
   SC_PROXY           可选 "socks5h://127.0.0.1:10809"
                      ⚠️ 默认**不使用**。只有确认 runner 出口被封时才配。
   SC_WORK_INTERVAL   work 间隔秒，默认 65（服务端限 60s，留余量）
-  SC_MAX_MINUTES     单轮上限分钟，默认 14
+  SC_MAX_MINUTES     单轮上限分钟，默认 12，最大 12
 
 用法：
   python3 skycastle_afk.py --dry      只打印计划，不发请求
@@ -61,7 +61,7 @@ BASE = (os.environ.get("SC_BASE") or "https://panel.skycastle.us").rstrip("/")
 DISCORD_TOKEN = (os.environ.get("SC_DISCORD_TOKEN") or "").strip()
 PROXY = (os.environ.get("SC_PROXY") or "").strip()
 WORK_INTERVAL = int(os.environ.get("SC_WORK_INTERVAL") or 65)  # 服务端硬限 60s，留 5s 余量
-MAX_MINUTES = int(os.environ.get("SC_MAX_MINUTES") or 14)
+MAX_MINUTES = min(12, max(1, int(os.environ.get("SC_MAX_MINUTES") or 12)))
 STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "skycastle_state.json")
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
