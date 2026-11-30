@@ -23,9 +23,9 @@ on:
   workflow_dispatch:
     inputs:
       run_minutes:
-        description: '本轮上限（分钟，≤15）'
+        description: '本轮上限（分钟，最多 12，给登录留时间）'
         required: false
-        default: '14'
+        default: '12'
       mode:
         description: 'probe（只验证连通+鉴权）/ afk（正常挂机）'
         required: false
@@ -40,12 +40,12 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   afk:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -74,17 +74,11 @@ jobs:
         env:
           SC_DISCORD_TOKEN: ${{ secrets.SC_DISCORD_TOKEN || secrets.DISCORD_TOKEN }}
           SC_WORK_INTERVAL: '65'
-          SC_MAX_MINUTES: ${{ github.event.inputs.run_minutes || '14' }}
+          SC_MAX_MINUTES: ${{ github.event.inputs.run_minutes || '12' }}
           SC_PROXY: ${{ github.event.inputs.use_proxy == 'true' && secrets.SC_PROXY || '' }}
         run: python3 skycastle_afk.py
 
-      - name: 回写状态
+      # 状态文件可能包含登录 cookie；仓库公开，禁止提交。
+      - name: 清理临时登录状态
         if: always()
-        run: |
-          git config user.name 'zx-build'
-          git config user.email 'build@zx.local'
-          if ! git diff --quiet skycastle_state.json 2>/dev/null || ! git diff --cached --quiet skycastle_state.json 2>/dev/null; then
-            git add skycastle_state.json
-            git commit -m "state: skycastle [skip ci]" || true
-            git push origin HEAD:skycastle || true
-          fi
+        run: rm -f skycastle_state.json
