@@ -1,0 +1,30 @@
+name: Temporary Blinky direct account check
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: blinky
+      - run: pip install -q requests cryptography
+      - name: Check login, renewal and power direct
+        env:
+          BLINKY_USER: ${{ secrets.BLINKY_USER }}
+          BLINKY_PASS: ${{ secrets.BLINKY_PASS }}
+        run: |
+          python3 - <<'PYCODE'
+          import blinky_probe as p,blinky_renew as r
+          s=p.session()
+          try:
+              ok,msg=p.login(s);print('BLINKY LOGIN',ok,msg[:150],flush=True)
+              if not ok:raise SystemExit(2)
+              x=r.read_renewal(s);print('BLINKY RENEWAL can_renew',x.get('can_renew'),'days',x.get('days_until_expiration'),'expiry',x.get('expiration_date'),flush=True)
+              state,suspended=r.state_of(s);print('BLINKY POWER',state,'suspended',suspended,flush=True)
+          except SystemExit:raise
+          except Exception as e:print('BLINKY EXCEPTION',type(e).__name__,str(e)[:160],flush=True);raise SystemExit(2)
+          PYCODE
