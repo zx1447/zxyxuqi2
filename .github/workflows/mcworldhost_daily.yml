@@ -11,7 +11,7 @@ concurrency:
 jobs:
   daily:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
         with:
@@ -24,8 +24,11 @@ jobs:
           python -m pip install --quiet playwright==1.58.0
           python -m playwright install --with-deps chromium
           sudo apt-get update -qq && sudo apt-get install -y -qq xvfb
-      # AFK 页已被站点 2026-11-26 改版下线（重定向回 /dashboard），收入只剩每日
-      # 签到；脚本会自动探测，站点若恢复挂机页，把 MCWH_AFK_ENABLED 改回 true。
+      # AFK 页还在（coins 页 EARN 区仍宣传），但 runtime 过期的账号会被门控
+      # （/dashboard/afk 307 回 /dashboard，"过期后业务全停（AFK 也不计币）"）。
+      # 策略：MCWH_BUY_24H_STOPGAP=1 时，余额≥100 先买 24h 复活 runtime，
+      # 随后自动探测 AFK——恢复就挂机拉满日上限并当场买 7 天；没恢复会打
+      # ::warning 提示把 STOPGAP 关掉专心攒 500。
       - name: Start WARP egress
         run: |
           set -e
@@ -86,8 +89,9 @@ jobs:
           MCWH_PASSWORD: ${{ secrets.MCWH_PASSWORD }}
           MCWH_PROXY: ${{ env.WARP_OK == '1' && 'socks5://127.0.0.1:40000' || 'socks5://127.0.0.1:17891' }}
           MCWH_BUY_7D_AT: '500'
-          MCWH_AFK_ENABLED: 'false'
-          MCWH_AFK_MAX_MINUTES: '60'
+          MCWH_BUY_24H_STOPGAP: '1'
+          MCWH_AFK_ENABLED: 'true'
+          MCWH_AFK_MAX_MINUTES: '300'
         run: python .github/scripts/mcworldhost_daily.py
       - name: Upload snapshots
         if: always()
