@@ -116,23 +116,64 @@ def open_browser(proxy=None, wait_seconds: int = 150):
 
 
 def sign_in(page, user: str, password: str, timeout: int = 90000) -> None:
-    """填表提交登录（RSA 加密由页面自己的 JS 完成）；成功判据：离开 /auth/login。"""
+    """填表提交登录（RSA 加密由页面自己的 JS 完成）。
+
+    成功判据（任一即可）：URL 离开 /auth/login；或 /auth/validator 返回 200
+    且面板接口可达（SPA 不跳 URL 的情况）。失败时把 validator 状态码打进
+    日志——盾拦 POST(403) 和凭据错误(400/401) 要能区分开。
+    """
     if "/auth/login" not in page.url:
         return  # 已经是登录态
-    field = page.locator("input[name*='user' i], input[type='text'], input:not([type='hidden']):not([type='password'])").first
-    field.fill(user, timeout=10000)
-    page.locator("input[type='password']").first.fill(password, timeout=10000)
-    btn = page.locator("button[type='submit'], input[type='submit'], button:has-text('Log in'), button:has-text('Login'), button:has-text('Anmelden')").first
+    try:
+        form = page.locator("form").first
+        form.locator("input[name*='user' i], input[type='text'], input:not([type='hidden']):not([type='password'])").first.fill(user, timeout=8000)
+        form.locator("input[type='password']").first.fill(password, timeout=8000)
+    except Exception:
+        field = page.locator("input[name*='user' i], input[type='text'], input:not([type='hidden']):not([type='password'])").first
+        field.fill(user, timeout=8000)
+        page.locator("input[type='password']").first.fill(password, timeout=8000)
+    seen = {}
+
+    def _on_response(r):
+        try:
+            if "/auth/validator" in (r.url or ""):
+                seen["status"] = r.status
+        except Exception:
+            pass
+
+    page.on("response", _on_response)
+    btn = page.locator("button[type='submit'], input[type='submit'], form button").first
     btn.click(timeout=10000)
     deadline = time.time() + timeout / 1000
     while time.time() < deadline:
         time.sleep(3)
         try:
             if "/auth/login" not in page.url:
+                _log(f"✅ 登录跳转 → {page.url}")
                 return
         except Exception:
             pass
-    raise RuntimeError("登录后 90s 仍在 /auth/login（凭据或盾问题）")
+        st = seen.get("status")
+        if st is not None:
+            if st == 200:
+                try:
+                    ok = page.evaluate(
+                        "async()=>(await fetch('/api/dashboard-data?all=true',"
+                        "{credentials:'include'})).status")
+                    if ok == 200:
+                        _log("✅ validator 200 + dashboard-data 200（SPA 未跳 URL），登录成功")
+                        return
+                except Exception:
+                    pass
+            elif st >= 400:
+                why = "盾拦截了登录 POST" if st == 403 else "凭据或参数被拒"
+                raise RuntimeError(f"/auth/validator HTTP {st}：{why}")
+    try:
+        body = page.locator("body").inner_text(timeout=5000)
+        _log("登录失败时页面文本片段: " + " | ".join(body[:300].split()))
+    except Exception:
+        pass
+    raise RuntimeError(f"登录 90s 未成功（validator={seen.get('status')}，url={page.url}）")
 
 
 class _ShimResponse:
