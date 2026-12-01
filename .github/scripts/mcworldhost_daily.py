@@ -10,6 +10,12 @@
      并打印「按当前每日奖励估算还有几天能买 7 天」。
 只买 runtime_7d / runtime_24h；不伪造任何状态。若站点日后恢复 AFK 页，
 MCWH_AFK_ENABLED=true 会自动重新挂机。
+
+2026-12-01：购买 409（Server Action unavailable）根因是站点升级后
+server-action id 从 40 位变 42 位，旧 {40} 正则 0 命中 → 回落旧兜底 id。
+正则已放宽到 {40,64} 并兼容 createServerReference)() 新形态。AFK 页仍未
+恢复（307 回 /dashboard），收入只有每日签到；MCWH_BUY_24H_STOPGAP 建议
+保持 0——24h 包 100 币 vs 日入约 22 币，买续命会把攒 500 的日期越推越远。
 """
 import json
 import os
@@ -58,12 +64,20 @@ async () => {
     let js = '';
     try { js = await (await fetch(url)).text(); } catch (e) { continue; }
     scanned++;
-    for (const m of js.matchAll(/"([0-9a-f]{40})"[^)]{0,200}?"([A-Za-z_$][A-Za-z0-9_$]*Action)"/g)) {
+    // 2026-12 起 id 长度 40→42（站点升级 Next.js），且新格式是
+    // createServerReference)("id",callServer,void 0,findSourceMapURL,"nameAction")；
+    // 旧 {40} 正则因此在 2026-12-01 实测 0 命中，兜底 id 全部过期 → 购买 409。
+    for (const m of js.matchAll(/createServerReference\\)?\\("([0-9a-f]{40,64})"[^)]*?"([A-Za-z_$][A-Za-z0-9_$]*Action)"/g)) {
       pairs.push([m[2], m[1]]);
+    }
+    if (!js.match(/createServerReference\\)?\\(/)) {
+      for (const m of js.matchAll(/"([0-9a-f]{40,64})"[^)]{0,220}?"([A-Za-z_$][A-Za-z0-9_$]*Action)"/g)) {
+        pairs.push([m[2], m[1]]);
+      }
     }
     let idx = js.indexOf('createServerReference');
     let n = 0;
-    while (idx >= 0 && n < 3) {
+    while (idx >= 0 && n < 6) {
       samples.push(url.slice(-40) + ' :: ' + js.slice(idx, idx + 200));
       n++;
       idx = js.indexOf('createServerReference', idx + 1);
@@ -568,6 +582,18 @@ def main():
                 txt = page.locator("body").inner_text(timeout=10000)
                 log(f"---- {path} 页面文字 ----")
                 log(txt[:2400])
+                # 链接清单：AFK 入口若搬家，新地址会出现在这里（2026-11-26 AFK
+                # 页被下线后唯一的线索来源）。
+                try:
+                    links = page.evaluate(
+                        "async()=>Array.from(document.querySelectorAll('a[href]'))"
+                        ".map(a=>(a.getAttribute('href')||'')+' :: '+(a.textContent||'').trim().slice(0,60))"
+                        ".slice(0,60)")
+                    log(f"---- {path} links ({len(links)}) ----")
+                    for l in links:
+                        log("  " + str(l))
+                except Exception as exc:
+                    log(f"dump {path} links failed: {type(exc).__name__}")
             except Exception as exc:
                 log(f"dump {path} failed: {type(exc).__name__}")
 
