@@ -4,6 +4,10 @@
 can_renew 为 true 就提交续期；实际到期时间必须变晚才算成功。
 无论是否能续，都检查电源状态，未运行则尝试启动并复查。
 不会自派发；站点风控、无法续期或状态不明均报失败。
+
+2026-12-01：站点 M.E.O.W 盾对纯 HTTP（直连/住宅出口）一律 403，登录改走
+真浏览器（BLINKY_BROWSER=1，Playwright + Xvfb + 家宽出口），续期/电源逻辑
+经 requests 兼容 shim 在页面内 fetch 执行，本文件的核验规则保持不变。
 """
 import json
 import os
@@ -157,81 +161,102 @@ def main():
     log(f'检查安排: {reason}')
     if not due:
         return 0
-    try:
-        s = bp.session()
-        ok, msg = bp.login(s)
-        log(f"直连登录: {'✅' if ok else '❌'} {msg[:120]}")
-        if not ok and bp.blocked(msg):
-            proxies = bp.start_xray()
-            if proxies:
-                try:
-                    s = bp.session(proxies)
-                    ok, msg = bp.login(s)
-                    log(f"兜底出口登录: {'✅' if ok else '❌'} {msg[:120]}")
-                except Exception as exc:
-                    log(f'❌ 兜底出口连接失败: {type(exc).__name__}；未确认代理可用')
-                    return 2
-    except Exception as exc:
-        log(f'❌ 直连登录异常: {type(exc).__name__}')
-        return 2
+    # 2026-11-30 实测：站点 M.E.O.W 盾对纯 HTTP（含住宅出口）一律 403，续期
+    # 必须在真浏览器里做。BLINKY_BROWSER=1 时用 Playwright 过盾，页面内 fetch
+    # 打原有 API（shim 兼容 requests，下面的续期逻辑零改动）；浏览器起不来才
+    # 回退纯 HTTP——那是历史路径，站点现在的盾下大概率仍 403。
+    cleanup = None
+    s = None
+    ok = False
+    if os.environ.get('BLINKY_BROWSER', '0') == '1':
+        try:
+            import blinky_browser as bb
+            s, cleanup = bb.new_session(bp.USER, bp.PASS)
+            ok = True
+        except Exception as exc:
+            log(f'⚠️ 浏览器会话失败: {type(exc).__name__}: {str(exc)[:160]}；回退纯 HTTP')
+            cleanup = None
+            s = None
+    if s is None:
+        try:
+            s = bp.session()
+            ok, msg = bp.login(s)
+            log(f"直连登录: {'✅' if ok else '❌'} {msg[:120]}")
+            if not ok and bp.blocked(msg):
+                proxies = bp.start_xray()
+                if proxies:
+                    try:
+                        s = bp.session(proxies)
+                        ok, msg = bp.login(s)
+                        log(f"兜底出口登录: {'✅' if ok else '❌'} {msg[:120]}")
+                    except Exception as exc:
+                        log(f'❌ 兜底出口连接失败: {type(exc).__name__}；未确认代理可用')
+                        return 2
+        except Exception as exc:
+            log(f'❌ 直连登录异常: {type(exc).__name__}')
+            return 2
     if not ok:
         return 2
 
     failed = False
-    before = None
-    current = None
     try:
-        before = read_renewal(s)
-        current = before
-        can = before.get('can_renew')
-        days = before.get('days_until_expiration')
-        old_exp = before.get('expiration_date')
-        log(f'续期状态: can_renew={can} 剩余 {days} 天 到期 {old_exp}')
-        if can is True:
-            h = xhdr(s, f'/manage/server/{SHORT}/renewal')
-            if not h['X-CSRF-Token']:
-                raise RuntimeError('没有续期 CSRF token')
-            r = s.post(f'{bp.BASE}/manage/server/api/{SHORT}/renewal/renew',
-                       data={'csrf_token': h['X-CSRF-Token']}, headers=h, timeout=60,
-                       allow_redirects=False)
-            log(f'续期请求: HTTP {r.status_code}（以到期时间复查为准）')
-            time.sleep(3)
-            current = read_renewal(s)
-            new_exp = current.get('expiration_date')
-            old_dt, new_dt = parse_expiry(old_exp), parse_expiry(new_exp)
-            log(f'续期后到期: {old_exp} → {new_exp}')
-            if old_dt is None or new_dt is None or new_dt <= old_dt:
-                log('❌ 无法确认到期时间向后推移')
-                failed = True
-            else:
-                log('✅ 到期时间已核实推迟')
-        elif can is False:
-            try:
-                close = float(days) <= 5
-            except (TypeError, ValueError):
-                close = True
-            if close:
-                log('❌ 接近最后 4 天但站点不允许续期，将定时重试')
-                failed = True
-            else:
-                log('⏳ 站点暂不允许续期')
-        else:
-            log('❌ 续期状态未知，不能当成不需要续期')
-            failed = True
-    except Exception as exc:
-        log(f'❌ 续期检查或核验失败: {type(exc).__name__}: {str(exc)[:120]}')
-        failed = True
-
-    # 登录成功后，不管续期能否完成，都检查并尝试启动。
-    if not ensure_running(s):
-        failed = True
-    if current is not None:
+        before = None
+        current = None
         try:
-            save_state(current.get('days_until_expiration'), failed)
+            before = read_renewal(s)
+            current = before
+            can = before.get('can_renew')
+            days = before.get('days_until_expiration')
+            old_exp = before.get('expiration_date')
+            log(f'续期状态: can_renew={can} 剩余 {days} 天 到期 {old_exp}')
+            if can is True:
+                h = xhdr(s, f'/manage/server/{SHORT}/renewal')
+                if not h['X-CSRF-Token']:
+                    raise RuntimeError('没有续期 CSRF token')
+                r = s.post(f'{bp.BASE}/manage/server/api/{SHORT}/renewal/renew',
+                           data={'csrf_token': h['X-CSRF-Token']}, headers=h, timeout=60,
+                           allow_redirects=False)
+                log(f'续期请求: HTTP {r.status_code}（以到期时间复查为准）')
+                time.sleep(3)
+                current = read_renewal(s)
+                new_exp = current.get('expiration_date')
+                old_dt, new_dt = parse_expiry(old_exp), parse_expiry(new_exp)
+                log(f'续期后到期: {old_exp} → {new_exp}')
+                if old_dt is None or new_dt is None or new_dt <= old_dt:
+                    log('❌ 无法确认到期时间向后推移')
+                    failed = True
+                else:
+                    log('✅ 到期时间已核实推迟')
+            elif can is False:
+                try:
+                    close = float(days) <= 5
+                except (TypeError, ValueError):
+                    close = True
+                if close:
+                    log('❌ 接近最后 4 天但站点不允许续期，将定时重试')
+                    failed = True
+                else:
+                    log('⏳ 站点暂不允许续期')
+            else:
+                log('❌ 续期状态未知，不能当成不需要续期')
+                failed = True
         except Exception as exc:
-            log(f'❌ 检查状态保存失败: {type(exc).__name__}')
+            log(f'❌ 续期检查或核验失败: {type(exc).__name__}: {str(exc)[:120]}')
             failed = True
-    return 2 if failed else 0
+
+        # 登录成功后，不管续期能否完成，都检查并尝试启动。
+        if not ensure_running(s):
+            failed = True
+        if current is not None:
+            try:
+                save_state(current.get('days_until_expiration'), failed)
+            except Exception as exc:
+                log(f'❌ 检查状态保存失败: {type(exc).__name__}')
+                failed = True
+        return 2 if failed else 0
+    finally:
+        if cleanup is not None:
+            cleanup()
 
 
 if __name__ == '__main__':

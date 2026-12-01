@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+"""Baltic Host 真浏览器会话：过 M.E.O.W 盾后用页面内 fetch 打原有 API。
+
+2026-11-30 实测：站点对直连和波兰住宅出口的纯 HTTP 一律 403（M.E.O.W
+JS 盾："Psst! I see you hiding~"）；盾的放行凭证绑定浏览器自身的网络
+栈（同 Cloudflare clearance 的思路，python-requests 带上 cookie 仍 403）。
+参照 mcworldhost_cf.py 的成熟做法：
+  - headed Chromium + Xvfb（headless 会被盾盯上、循环挑战）；
+  - 所有站点交互都在页面里 page.evaluate(fetch(...))，绝不走 requests。
+本模块提供 requests 兼容的极简 shim（.get/.post/.status_code/.text/.json()），
+blinky_renew.py 的续期/电源/核验逻辑原样复用，一行不改。
+"""
+import json
+import subprocess
+import time
+import urllib.parse
+
+BASE = "https://blinky.baltichost.online"
+
+
+def _log(msg):
+    print(msg, flush=True)
+
+
+def _ensure_display() -> None:
+    """CI 里没有 X 就起一块虚拟屏；headed Chromium 是过盾的关键。"""
+    import os
+
+    if os.environ.get("DISPLAY"):
+        return
+    try:
+        subprocess.Popen(
+            ["Xvfb", ":99", "-screen", "0", "1366x900x24", "-nolisten", "tcp"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except FileNotFoundError:
+        raise RuntimeError("DISPLAY is not set and Xvfb is not installed (apt-get install xvfb).")
+    os.environ["DISPLAY"] = ":99"
+    time.sleep(2)
+
+
+def _try_click_turnstile(page) -> None:
+    """盾里若嵌了 Turnstile 复选框，尽力点一下（没有也无害）。"""
+    try:
+        for frame in page.frames:
+            if "challenge" in (frame.url or "") or "turnstile" in (frame.url or ""):
+                box = frame.locator("input[type='checkbox'], label")
+                if box.count() > 0:
+                    box.first.click(timeout=3000)
+                    return
+    except Exception:
+        pass
+
+
+def _wait_login_form(page, wait_seconds: int) -> bool:
+    """等到真正的登录表单渲染（盾页也可能有标题，用 password 输入框判定）。"""
+    deadline = time.time() + wait_seconds
+    reloaded = False
+    last_click = 0.0
+    while time.time() < deadline:
+        try:
+            title = page.title()
+        except Exception:
+            title = ""
+        low = title.lower()
+        if any(k in low for k in ("just a moment", "challenge", "meow", "checking")) and time.time() - last_click > 6:
+            last_click = time.time()
+            _try_click_turnstile(page)
+        if not any(k in low for k in ("just a moment", "checking", "challenge")):
+            try:
+                page.wait_for_selector("input[type='password']", timeout=5000)
+                return True
+            except Exception:
+                pass
+        if not reloaded and time.time() > deadline - wait_seconds / 2:
+            reloaded = True
+            try:
+                page.reload(wait_until="domcontentloaded")
+            except Exception:
+                pass
+        time.sleep(3)
+    return False
+
+
+def open_browser(proxy=None, wait_seconds: int = 150):
+    """启动 headed Chromium 并等到登录表单出现；返回 (pw, browser, page)。"""
+    from playwright.sync_api import sync_playwright
+
+    _ensure_display()
+    pw = sync_playwright().start()
+    try:
+        browser = pw.chromium.launch(headless=False, args=["--no-sandbox"])
+    except Exception:
+        pw.stop()
+        raise
+    ctx_kwargs = {"locale": "en-US", "viewport": {"width": 1366, "height": 900}}
+    if proxy:
+        ctx_kwargs["proxy"] = {"server": proxy}
+        _log(f"浏览器出口代理: {proxy}")
+    context = browser.new_context(**ctx_kwargs)
+    page = context.new_page()
+    try:
+        page.goto(f"{BASE}/auth/login/", wait_until="domcontentloaded", timeout=60000)
+    except Exception:
+        pass
+    if not _wait_login_form(page, wait_seconds):
+        try:
+            last = page.title()
+        except Exception:
+            last = ""
+        browser.close()
+        pw.stop()
+        raise RuntimeError(f"M.E.O.W 盾未放行（last title={last!r}）")
+    return pw, browser, page
+
+
+def sign_in(page, user: str, password: str, timeout: int = 90000) -> None:
+    """填表提交登录（RSA 加密由页面自己的 JS 完成）；成功判据：离开 /auth/login。"""
+    if "/auth/login" not in page.url:
+        return  # 已经是登录态
+    field = page.locator("input[name*='user' i], input[type='text'], input:not([type='hidden']):not([type='password'])").first
+    field.fill(user, timeout=10000)
+    page.locator("input[type='password']").first.fill(password, timeout=10000)
+    btn = page.locator("button[type='submit'], input[type='submit'], button:has-text('Log in'), button:has-text('Login'), button:has-text('Anmelden')").first
+    btn.click(timeout=10000)
+    deadline = time.time() + timeout / 1000
+    while time.time() < deadline:
+        time.sleep(3)
+        try:
+            if "/auth/login" not in page.url:
+                return
+        except Exception:
+            pass
+    raise RuntimeError("登录后 90s 仍在 /auth/login（凭据或盾问题）")
+
+
+class _ShimResponse:
+    """requests.Response 的最小影子：status_code / text / json()。"""
+
+    def __init__(self, status_code: int, text: str):
+        self.status_code = status_code
+        self.text = text
+
+    def json(self):
+        return json.loads(self.text)
+
+
+class BrowserSession:
+    """requests.Session 的页面内 fetch 影子；blinky_renew.py 无感使用。"""
+
+    def __init__(self, page):
+        self.page = page
+
+    def _fetch(self, url, method, body, headers, timeout):
+        status, text = self.page.evaluate(
+            """async ([u, method, body, hdrs]) => {
+              const r = await fetch(u, {method, headers: hdrs || {},
+                                        body, credentials: 'include'});
+              return [r.status, await r.text()];
+            }""",
+            [url, method, body, headers or {}],
+        )
+        return _ShimResponse(status, text)
+
+    @staticmethod
+    def _merge(extra):
+        # UA 由浏览器自己带；只补调用方语义头（CSRF、X-Requested-With…）
+        return dict(extra or {})
+
+    def get(self, url, timeout=30, headers=None, allow_redirects=True, **_):
+        return self._fetch(url, "GET", None, self._merge(headers), timeout)
+
+    def post(self, url, data=None, json=None, headers=None, timeout=60,
+             allow_redirects=False, **_):
+        body = None
+        merged = self._merge(headers)
+        if json is not None:
+            body = json_dumps(json)
+            merged.setdefault("Content-Type", "application/json")
+        elif data is not None:
+            body = urllib.parse.urlencode(data)
+            merged.setdefault("Content-Type", "application/x-www-form-urlencoded")
+        return self._fetch(url, "POST", body, merged, timeout)
+
+
+def json_dumps(obj):
+    return json.dumps(obj)
+
+
+def new_session(user: str, password: str):
+    """完整浏览器会话：xray 家宽出口 → 过盾 → 登录 → requests 兼容 shim。
+
+    返回 (session, close)；close() 幂等，收尾时调用。
+    """
+    import blinky_probe as bp
+
+    proxy = None
+    try:
+        if bp.start_xray():
+            proxy = "socks5://127.0.0.1:40000"
+    except Exception as exc:
+        _log(f"⚠️ xray 启动失败（{type(exc).__name__}），浏览器直连尝试")
+    pw, browser, page = open_browser(proxy)
+    state = {"done": False}
+
+    def close():
+        if state["done"]:
+            return
+        state["done"] = True
+        try:
+            browser.close()
+            pw.stop()
+        except Exception:
+            pass
+
+    try:
+        sign_in(page, user, password)
+        _log(f"✅ 浏览器登录成功，当前页面 {page.url}")
+        probe = BrowserSession(page)
+        # 真实登录态核验：面板数据接口 200 才算数
+        r = probe.get(f"{BASE}/api/dashboard-data?all=true", timeout=30)
+        if r.status_code != 200:
+            raise RuntimeError(f"登录后 dashboard-data HTTP {r.status_code}（盾仍拦 API？）")
+        _log("✅ dashboard-data 200，盾对页面内 fetch 已放行")
+        return BrowserSession(page), close
+    except Exception:
+        close()
+        raise
