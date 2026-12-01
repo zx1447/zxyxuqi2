@@ -118,12 +118,18 @@ def open_browser(proxy=None, wait_seconds: int = 150):
 def sign_in(page, user: str, password: str, timeout: int = 90000) -> None:
     """填表提交登录（RSA 加密由页面自己的 JS 完成）。
 
+    提交前等 JS 水合（networkidle+5s，v2 里过早提交被应用层 403 的嫌疑之一）。
     成功判据（任一即可）：URL 离开 /auth/login；或 /auth/validator 返回 200
     且面板接口可达（SPA 不跳 URL 的情况）。失败时把 validator 状态码打进
     日志——盾拦 POST(403) 和凭据错误(400/401) 要能区分开。
     """
     if "/auth/login" not in page.url:
         return  # 已经是登录态
+    try:
+        page.wait_for_load_state("networkidle", timeout=15000)
+    except Exception:
+        pass
+    time.sleep(5)
     try:
         form = page.locator("form").first
         form.locator("input[name*='user' i], input[type='text'], input:not([type='hidden']):not([type='password'])").first.fill(user, timeout=8000)
@@ -229,19 +235,23 @@ def json_dumps(obj):
     return json.dumps(obj)
 
 
-def new_session(user: str, password: str):
-    """完整浏览器会话：xray 家宽出口 → 过盾 → 登录 → requests 兼容 shim。
+def new_session(user: str, password: str, egress: str = "xray"):
+    """完整浏览器会话：过盾 → 登录 → requests 兼容 shim。
 
+    egress='xray'：家宽出口（默认；站点对数据中心 IP 的 HTTP 一直 403）。
+    egress='direct'：不挂代理直连——2026-12-01 v2 实测家宽出口的登录 POST
+    被应用层 403（"Login failed"），换出口是最后的自试手段。
     返回 (session, close)；close() 幂等，收尾时调用。
     """
     import blinky_probe as bp
 
     proxy = None
-    try:
-        if bp.start_xray():
-            proxy = "socks5://127.0.0.1:40000"
-    except Exception as exc:
-        _log(f"⚠️ xray 启动失败（{type(exc).__name__}），浏览器直连尝试")
+    if egress == "xray":
+        try:
+            if bp.start_xray():
+                proxy = "socks5://127.0.0.1:40000"
+        except Exception as exc:
+            _log(f"⚠️ xray 启动失败（{type(exc).__name__}），浏览器直连尝试")
     pw, browser, page = open_browser(proxy)
     state = {"done": False}
 

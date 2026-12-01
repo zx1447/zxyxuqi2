@@ -169,13 +169,18 @@ def main():
     s = None
     ok = False
     if os.environ.get('BLINKY_BROWSER', '0') == '1':
-        try:
-            import blinky_browser as bb
-            s, cleanup = bb.new_session(bp.USER, bp.PASS)
-            ok = True
-        except Exception as exc:
-            log(f'⚠️ 浏览器会话失败: {type(exc).__name__}: {str(exc)[:160]}；回退纯 HTTP')
-            cleanup = None
+        import blinky_browser as bb
+        last = None
+        for egress in ('xray', 'direct'):
+            try:
+                s, cleanup = bb.new_session(bp.USER, bp.PASS, egress=egress)
+                ok = True
+                break
+            except Exception as exc:
+                last = exc
+                log(f'⚠️ 浏览器会话({egress})失败: {type(exc).__name__}: {str(exc)[:160]}')
+        if not ok:
+            log(f'⚠️ 两种出口的浏览器会话都失败（最后: {type(last).__name__}: {str(last)[:160]}）；回退纯 HTTP')
             s = None
     if s is None:
         try:
