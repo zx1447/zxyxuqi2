@@ -207,9 +207,9 @@ def sign_in_discord(page, discord_token: str, timeout: int = 90000) -> None:
             pass
 
     page.on("response", _on_response)
-    deadline = time.time() + 120
+    deadline = time.time() + 330
     attempts = 0
-    while time.time() < deadline and attempts < 10:
+    while time.time() < deadline and attempts < 4:
         attempts += 1
         try:
             page.goto(f"{BASE}/auth/discord/login", wait_until="domcontentloaded",
@@ -218,13 +218,17 @@ def sign_in_discord(page, discord_token: str, timeout: int = 90000) -> None:
             pass
         if seen.get("status") == 302 and "discord.com" in (seen.get("target") or ""):
             break
-        # 403：可能是盾的挑战页（要求 JS/Turnstile 后重试），或限流冷却
+        body = ""
         try:
             body = page.locator("body").inner_text(timeout=5000)
-            _log(f"⚠️ /auth/discord/login 第 {attempts} 次 HTTP {seen.get('status')}，页面: "
-                 + " | ".join(body[:120].split()))
         except Exception:
-            _log(f"⚠️ /auth/discord/login 第 {attempts} 次 HTTP {seen.get('status')}")
+            pass
+        _log(f"⚠️ /auth/discord/login 第 {attempts} 次 HTTP {seen.get('status')}，页面: "
+             + " | ".join(body[:110].split()))
+        if "1015" in body:
+            # OAuth 路由限流：连击只会续期冷却，拉开间隔耐心等
+            time.sleep(60)
+            continue
         _try_click_turnstile(page)
         time.sleep(5)
     target = seen.get("target") or ""
@@ -390,17 +394,9 @@ def new_session(user: str, password: str, egress: str = "xray"):
     try:
         discord_token = (os.environ.get("BLINKY_DISCORD_TOKEN") or "").strip()
         if discord_token:
-            try:
-                sign_in_discord(page, discord_token)
-            except Exception as exc:
-                _log(f"⚠️ Discord OAuth 登录失败: {type(exc).__name__}: {str(exc)[:160]}")
-                if "/auth/login" not in (page.url or ""):
-                    try:
-                        page.goto(f"{BASE}/auth/login/", wait_until="domcontentloaded", timeout=60000)
-                    except Exception:
-                        pass
-                _log("回退用户名/密码登录")
-                sign_in(page, user, password)
+            # 账号是 Discord 注册的：密码通道已被站点拒绝（"Login failed"），
+            # OAuth 失败时不再浪费 90s 去撞必败的密码登录
+            sign_in_discord(page, discord_token)
         else:
             sign_in(page, user, password)
         _log(f"✅ 浏览器登录成功，当前页面 {page.url}")
