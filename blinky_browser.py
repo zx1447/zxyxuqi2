@@ -207,15 +207,31 @@ def sign_in_discord(page, discord_token: str, timeout: int = 90000) -> None:
             pass
 
     page.on("response", _on_response)
-    try:
-        page.goto(f"{BASE}/auth/discord/login", wait_until="domcontentloaded", timeout=60000)
-    except Exception:
-        pass
+    deadline = time.time() + 120
+    attempts = 0
+    while time.time() < deadline and attempts < 10:
+        attempts += 1
+        try:
+            page.goto(f"{BASE}/auth/discord/login", wait_until="domcontentloaded",
+                      timeout=60000, referer=f"{BASE}/auth/login/")
+        except Exception:
+            pass
+        if seen.get("status") == 302 and "discord.com" in (seen.get("target") or ""):
+            break
+        # 403：可能是盾的挑战页（要求 JS/Turnstile 后重试），或限流冷却
+        try:
+            body = page.locator("body").inner_text(timeout=5000)
+            _log(f"⚠️ /auth/discord/login 第 {attempts} 次 HTTP {seen.get('status')}，页面: "
+                 + " | ".join(body[:120].split()))
+        except Exception:
+            _log(f"⚠️ /auth/discord/login 第 {attempts} 次 HTTP {seen.get('status')}")
+        _try_click_turnstile(page)
+        time.sleep(5)
     target = seen.get("target") or ""
     if seen.get("status") != 302 or "discord.com" not in target or "state=" not in target:
         raise RuntimeError(
             f"面板 Discord 登录路由异常（HTTP {seen.get('status')}，"
-            f"location={target[:90]}）")
+            f"location={target[:90]}，尝试 {attempts} 次）")
     try:
         cookies = page.context.cookies([BASE])
         strict = sum(1 for c in cookies if c.get("sameSite") == "Strict")
