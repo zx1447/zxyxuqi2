@@ -1,156 +1,139 @@
 #!/usr/bin/env python3
-"""GemHost.pl 免费服守护：停了就启动（只做 start，不做 restart）。
-
-已实测的接口：
-  POST {BASE}/api/auth/login  {"email","password"}  → Cookie gemhost_access / gemhost_csrf
-  GET  {BASE}/api/servers/list                      → servers[{id,name}]
-  GET  {BASE}/api/servers/<id>/status               → status, is_suspended, free_session{ends_at,remaining_ms}
-  POST {BASE}/api/servers/<id>/power {"action":"start"}   （变更请求需带 X-CSRF-Token）
-
-规则：
-  · status 为 running / starting → 不动
-  · stopping / installing / restoring → 本轮放过
-  · is_suspended → 只报告，不动
-  · 其余（offline 等）→ 发 start，并复查
-  · 不使用 restart（实测会让服务器离线且不自动恢复）
-
-环境变量：GEMHOST_EMAIL、GEMHOST_PASSWORD（必填，只从 secrets 读取，不写文件）
-退出码：0 正常；2 有服务器启动失败；3 缺凭据或登录失败
-"""
+"""Every six hours, inspect GemHost servers and start only those offline."""
+import http.cookiejar
 import json
 import os
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
-BASE = os.environ.get("GEMHOST_BASE", "https://panel.gemhost.pl").rstrip("/")
-EMAIL = os.environ.get("GEMHOST_EMAIL", "").strip()
-PASSWORD = os.environ.get("GEMHOST_PASSWORD", "").strip()
-UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-      "(KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36")
-
-OK_STATES = {"running", "starting"}
-SKIP_STATES = {"stopping", "installing", "restoring"}
+BASE = 'https://panel.gemhost.pl'
+TIMEOUT = 25
+USER_AGENT = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/130.0.0.0 Safari/537.36'
 
 
-def log(msg):
-    print(msg, flush=True)
-
-
-class Session:
+class Client:
     def __init__(self):
-        self.cookies = {}
+        self.cookies = http.cookiejar.CookieJar()
+        self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.cookies))
 
-    def _absorb(self, resp):
-        hdrs = getattr(resp, "headers", None)
-        if not hdrs:
-            return
-        for line in (hdrs.get_all("Set-Cookie") or []):
-            name, _, rest = line.partition("=")
-            value = rest.split(";")[0].strip()
-            if name.strip() and value:
-                self.cookies[name.strip()] = value
+    def csrf(self):
+        return next((c.value for c in self.cookies if c.name == 'gemhost_csrf'), '')
 
-    def request(self, path, method="GET", body=None):
-        data = json.dumps(body).encode() if body is not None else None
-        req = urllib.request.Request(f"{BASE}{path}", data=data, method=method, headers={
-            "User-Agent": UA,
-            "Accept": "application/json",
-            "Content-Type": "application/json",
-            "Origin": BASE,
-            "Referer": f"{BASE}/",
-        })
-        if self.cookies:
-            req.add_header("Cookie", "; ".join(f"{k}={v}" for k, v in self.cookies.items()))
-        if method != "GET" and self.cookies.get("gemhost_csrf"):
-            req.add_header("X-CSRF-Token", self.cookies["gemhost_csrf"])
+    def call(self, path, method='GET', data=None):
+        headers = {'User-Agent': USER_AGENT, 'Accept': 'application/json',
+                   'Content-Type': 'application/json', 'Origin': BASE, 'Referer': BASE + '/'}
+        body = None if data is None else json.dumps(data).encode()
+        if method == 'POST' and path != '/api/auth/login':
+            token = self.csrf()
+            if not token: raise RuntimeError('Missing CSRF token; refusing power action')
+            headers['X-CSRF-Token'] = token
+        request = urllib.request.Request(BASE + path, headers=headers, data=body, method=method)
         try:
-            with urllib.request.urlopen(req, timeout=30) as resp:
-                self._absorb(resp)
-                raw = resp.read().decode("utf-8", "replace")
-                return json.loads(raw) if raw else {}
+            with self.opener.open(request, timeout=TIMEOUT) as r:
+                u = urllib.parse.urlparse(r.geturl())
+                if u.scheme != 'https' or u.hostname != 'panel.gemhost.pl':
+                    raise RuntimeError('Unexpected response origin')
+                raw = r.read()
+                status = r.status
         except urllib.error.HTTPError as e:
-            self._absorb(e)
-            raw = e.read().decode("utf-8", "replace")
-            try:
-                d = json.loads(raw) if raw else {}
-            except Exception:  # noqa: BLE001
-                d = {}
-            d.setdefault("http_error", e.code)
-            return d
+            status = e.code
+            raw = e.read()
+        try: obj = json.loads(raw) if raw else {}
+        except (ValueError, UnicodeDecodeError): obj = {}
+        if not isinstance(obj, dict): raise RuntimeError('Unexpected API response')
+        return status, obj
+
+    def login(self):
+        email, password = os.getenv('GEMHOST_EMAIL'), os.getenv('GEMHOST_PASSWORD')
+        if not email or not password: raise RuntimeError('Missing GEMHOST_EMAIL or GEMHOST_PASSWORD')
+        status, _ = self.call('/api/auth/login', 'POST', {'email': email, 'password': password})
+        if status != 200 or not any(c.name == 'gemhost_access' for c in self.cookies) or not self.csrf():
+            raise RuntimeError('Login failed or required cookies missing (HTTP ' + str(status) + ')')
+        print('Login successful; session stays in memory', flush=True)
+
+    def servers(self):
+        status, body = self.call('/api/servers/list')
+        if status != 200 or not isinstance(body.get('servers'), list):
+            raise RuntimeError('Server list unavailable (HTTP ' + str(status) + ')')
+        if not body['servers']: raise RuntimeError('No servers returned; refusing to report success')
+        return body['servers']
+
+    def status(self, sid):
+        status, body = self.call('/api/servers/' + sid + '/status')
+        if status != 200 or not isinstance(body.get('status'), str):
+            raise RuntimeError('Server status unavailable (HTTP ' + str(status) + ')')
+        return body
+
+    def start(self, sid):
+        # Never replay a potentially non-idempotent power request on a timeout.
+        return self.call('/api/servers/' + sid + '/power', 'POST', {'action':'start'})
 
 
-def login(sess):
-    d = sess.request("/api/auth/login", method="POST",
-                     body={"email": EMAIL, "password": PASSWORD})
-    if "gemhost_access" not in sess.cookies:
-        log(f"❌ 登录失败: {str(d)[:200]}")
-        return False
-    log("✅ 登录成功")
-    return True
+def describe(sid, d):
+    session = d.get('free_session') or {}
+    rem = session.get('remaining_ms')
+    minutes = round(rem / 60000, 1) if isinstance(rem, (float, int)) and not isinstance(rem, bool) else None
+    print('SERVER', sid, 'state', d.get('status'), 'suspended', d.get('is_suspended'),
+          'free_session_end', session.get('ends_at'), 'remaining_minutes', minutes, flush=True)
 
 
-def check_once(sess):
-    """返回 (有失败, 最小剩余分钟)。"""
-    lst = sess.request("/api/servers/list")
-    servers = lst.get("servers") or []
-    if not servers:
-        if not login(sess):
-            return None, None
-        lst = sess.request("/api/servers/list")
-        servers = lst.get("servers") or []
-    failed = False
-    min_remain = None
-    for s in servers:
-        sid, name = s["id"], s.get("name", "?")
-        stt = sess.request(f"/api/servers/{sid}/status")
-        if stt.get("http_error") == 401 or "status" not in stt:
-            log("会话失效，重新登录")
-            if not login(sess):
-                return None, None
-            stt = sess.request(f"/api/servers/{sid}/status")
-        status = (stt.get("status") or "?").lower()
-        fs = stt.get("free_session") or {}
-        rem = fs.get("remaining_ms")
-        rem_min = round(rem / 60000, 1) if isinstance(rem, (int, float)) else None
-        if rem_min is not None and (min_remain is None or rem_min < min_remain):
-            min_remain = rem_min
-        log(f"-- [{sid}] {name} | status={status} | suspended={stt.get('is_suspended')} "
-            f"| 会话至 {fs.get('ends_at', '-')} | 剩余 {rem_min}min")
-        if status in OK_STATES:
-            continue
-        if status in SKIP_STATES:
-            log("   过渡状态，本轮放过")
-            continue
-        if stt.get("is_suspended"):
-            log("   ⚠️ 已挂起，只报告，不处理")
-            failed = True
-            continue
-        log("   ▶ 已停止，发送 start")
-        r = sess.request(f"/api/servers/{sid}/power", method="POST", body={"action": "start"})
-        log(f"   start 返回: {str(r)[:160]}")
-        time.sleep(20)
-        stt2 = sess.request(f"/api/servers/{sid}/status")
-        st2 = (stt2.get("status") or "?").lower()
-        log(f"   复查: status={st2}")
-        if st2 not in OK_STATES:
-            failed = True
-    return failed, min_remain
+def wait_running(client, sid, seconds=150):
+    end = time.monotonic() + seconds
+    last = None
+    while time.monotonic() < end:
+        time.sleep(6)
+        data = client.status(sid); last = data['status'].lower(); describe(sid, data)
+        if data.get('is_suspended'): raise RuntimeError('Server suspended while waiting')
+        if last == 'running': return
+        if last not in ('starting', 'offline'): break
+    raise RuntimeError('Running not confirmed; last state=' + str(last))
+
+
+def process(client, sid):
+    data = client.status(sid); describe(sid, data)
+    state = data['status'].lower()
+    if data.get('is_suspended'):
+        raise RuntimeError('Suspended; no power action')
+    if state == 'running':
+        print('Already running; no power action', flush=True); return
+    if state == 'starting':
+        print('Already starting; wait without sending another start', flush=True)
+        wait_running(client, sid); return
+    if state != 'offline':
+        raise RuntimeError('Not confirmed offline (' + state + '); no power action')
+    try:
+        code, result = client.start(sid)
+        print('Start HTTP', code, 'result code', result.get('code'), flush=True)
+        if not 200 <= code < 300:
+            raise RuntimeError('Start request rejected (HTTP ' + str(code) + ', code ' + str(result.get('code')) + ')')
+    except (urllib.error.URLError, TimeoutError):
+        print('Start outcome uncertain; checking state without replaying', flush=True)
+    wait_running(client, sid)
+    print('Start verified running', flush=True)
+
+
+def run(client):
+    client.login()
+    servers = client.servers(); print('Servers found', len(servers), flush=True)
+    failed = []
+    for row in servers:
+        sid = str(row.get('id', '')) if isinstance(row, dict) else ''
+        if not sid.isdigit():
+            failed.append('Invalid server id'); continue
+        try: process(client, sid)
+        except Exception as e:
+            print('SERVER ERROR', sid, type(e).__name__, str(e)[:250], flush=True)
+            failed.append(sid)
+    if failed: raise RuntimeError('Failed to verify servers: ' + ','.join(failed))
 
 
 def main():
-    if not EMAIL or not PASSWORD:
-        log("❌ 缺 GEMHOST_EMAIL / GEMHOST_PASSWORD")
-        return 3
-    sess = Session()
-    if not login(sess):
-        return 3
-    failed, _ = check_once(sess)
-    if failed is None:
-        return 3
-    return 2 if failed else 0
+    try:
+        run(Client());print('GemHost check completed', flush=True);return 0
+    except Exception as e:
+        print('GemHost check failed', type(e).__name__, str(e)[:250], flush=True);return 1
 
-
-if __name__ == "__main__":
-    sys.exit(main())
+if __name__ == '__main__': sys.exit(main())
