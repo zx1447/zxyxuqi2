@@ -53,6 +53,7 @@ jobs:
           BLINKY_PASS: ${{ secrets.BLINKY_PASS }}
           BLINKY_VLESS_URL: ${{ secrets.BLINKY_VLESS_URL }}
           BLINKY_SUBSCRIPTION_URL: ${{ secrets.BLINKY_SUBSCRIPTION_URL }}
+          BLINKY_DISCORD_TOKEN: ${{ secrets.BLINKY_DISCORD_TOKEN }}
           BLINKY_BROWSER: '1'
           BLINKY_SCHEDULED: ${{ github.event_name == 'schedule' && '1' || '0' }}
         run: python blinky_renew.py
