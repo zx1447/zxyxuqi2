@@ -11,9 +11,11 @@ JS 盾："Psst! I see you hiding~"）；盾的放行凭证绑定浏览器自身�
 blinky_renew.py 的续期/电源/核验逻辑原样复用，一行不改。
 """
 import json
+import os
 import subprocess
 import time
 import urllib.parse
+import urllib.request
 
 BASE = "https://blinky.baltichost.online"
 
@@ -182,6 +184,110 @@ def sign_in(page, user: str, password: str, timeout: int = 90000) -> None:
     raise RuntimeError(f"登录 90s 未成功（validator={seen.get('status')}，url={page.url}）")
 
 
+def sign_in_discord(page, discord_token: str, timeout: int = 90000) -> None:
+    """Discord OAuth 登录（面板主打的就是 Continue with Discord）。
+
+    流程：浏览器真导航 /auth/discord/login（过盾，面板把 state 存进
+    SameSite=Strict 的 session），拦下 302 Location 里的 Discord 授权 URL；
+    出发去 discord.com 前把 blinky cookie 的 SameSite 放宽为 Lax（只改自己
+    浏览器的 cookie jar），否则从 discord.com 发起的回调导航不带 session，
+    state 必校验失败；再用用户的 Discord token 调授权 API 换 code，打开回调
+    完成登录。密码登录（应用层 "Login failed"）被绕开。
+    """
+    if "/auth/login" not in page.url and "/auth/discord" not in page.url:
+        return  # 已经是登录态
+    seen = {}
+
+    def _on_response(r):
+        try:
+            if "/auth/discord/login" in (r.url or ""):
+                seen["target"] = r.headers.get("location")
+                seen["status"] = r.status
+        except Exception:
+            pass
+
+    page.on("response", _on_response)
+    try:
+        page.goto(f"{BASE}/auth/discord/login", wait_until="domcontentloaded", timeout=60000)
+    except Exception:
+        pass
+    target = seen.get("target") or ""
+    if seen.get("status") != 302 or "discord.com" not in target or "state=" not in target:
+        raise RuntimeError(
+            f"面板 Discord 登录路由异常（HTTP {seen.get('status')}，"
+            f"location={target[:90]}）")
+    try:
+        cookies = page.context.cookies([BASE])
+        strict = sum(1 for c in cookies if c.get("sameSite") == "Strict")
+        fixed = [dict(c, sameSite="Lax") if c.get("sameSite") == "Strict" else c
+                 for c in cookies]
+        page.context.add_cookies(fixed)
+        _log(f"已放宽 {strict} 个 SameSite=Strict cookie → Lax（回调导航可带 session）")
+    except Exception as exc:
+        _log(f"⚠️ cookie SameSite 放宽失败: {type(exc).__name__}（state 校验可能失败）")
+    q = urllib.parse.parse_qs(urllib.parse.urlparse(target).query)
+    client_id = q["client_id"][0]
+    redirect_uri = q["redirect_uri"][0]
+    scope = q["scope"][0]
+    state = q["state"][0]
+    _log(f"Discord OAuth: client_id={client_id} scope={scope} state={state[:10]}...")
+    api_url = ("https://discord.com/api/v9/oauth2/authorize"
+               f"?client_id={client_id}&response_type=code"
+               f"&redirect_uri={urllib.parse.quote(redirect_uri, safe='')}"
+               f"&scope={urllib.parse.quote(scope, safe='')}"
+               f"&state={urllib.parse.quote(state, safe='')}")
+    auth = page.context.request.post(
+        api_url, data=json.dumps({"authorize": True, "permissions": "0"}),
+        headers={"Authorization": discord_token,
+                 "Content-Type": "application/json",
+                 "Accept": "application/json",
+                 # discord.com 在 Cloudflare 后面：python/默认 UA 直接 1010 拒掉
+                 "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                               "(KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"},
+        timeout=30000)
+    if auth.status != 200:
+        raise RuntimeError(f"Discord 授权 API HTTP {auth.status}: {auth.text()[:150]}")
+    location = (auth.json() or {}).get("location")
+    if not location:
+        raise RuntimeError(f"Discord 授权未返回 location: {auth.text()[:150]}")
+    _log("Discord 授权成功，打开面板回调（浏览器全程未离开 blinky 域）")
+    cb_status = {}
+
+    def _on_cb(r):
+        try:
+            if "/auth/discord/callback" in (r.url or ""):
+                cb_status.setdefault("status", r.status)
+        except Exception:
+            pass
+
+    page.on("response", _on_cb)
+    try:
+        page.goto(location, wait_until="domcontentloaded", timeout=60000)
+    except Exception:
+        pass
+    deadline = time.time() + timeout / 1000
+    while time.time() < deadline:
+        time.sleep(3)
+        url = page.url or ""
+        if "/auth/login" not in url and "/auth/discord" not in url:
+            _log(f"✅ Discord OAuth 登录跳转 → {url}")
+            return
+        if "/auth/login" in url:
+            try:
+                body = page.locator("body").inner_text(timeout=5000)
+                _log("回调后仍在登录页，文本片段: " + " | ".join(body[:200].split()))
+            except Exception:
+                pass
+            break
+    try:
+        text = " | ".join(page.locator("body").inner_text(timeout=5000)[:200].split())
+    except Exception:
+        text = ""
+    raise RuntimeError(
+        f"Discord OAuth 登录未完成（callback HTTP {cb_status.get('status')}，"
+        f"页面文本: {text[:150]!r}），url={page.url}")
+
+
 class _ShimResponse:
     """requests.Response 的最小影子：status_code / text / json()。"""
 
@@ -266,7 +372,21 @@ def new_session(user: str, password: str, egress: str = "xray"):
             pass
 
     try:
-        sign_in(page, user, password)
+        discord_token = (os.environ.get("BLINKY_DISCORD_TOKEN") or "").strip()
+        if discord_token:
+            try:
+                sign_in_discord(page, discord_token)
+            except Exception as exc:
+                _log(f"⚠️ Discord OAuth 登录失败: {type(exc).__name__}: {str(exc)[:160]}")
+                if "/auth/login" not in (page.url or ""):
+                    try:
+                        page.goto(f"{BASE}/auth/login/", wait_until="domcontentloaded", timeout=60000)
+                    except Exception:
+                        pass
+                _log("回退用户名/密码登录")
+                sign_in(page, user, password)
+        else:
+            sign_in(page, user, password)
         _log(f"✅ 浏览器登录成功，当前页面 {page.url}")
         probe = BrowserSession(page)
         # 真实登录态核验：面板数据接口 200 才算数
