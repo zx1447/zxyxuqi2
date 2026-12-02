@@ -1,33 +1,31 @@
 name: GemHost Keepalive
-
-# GemHost.pl 免费服（nice / 8331623）：每 6 小时检查一次，停了就 start。
-# 免费会话 360 分钟，耗尽自动停机。这里只用 start，不用 restart（restart 实测会让服务器离线且不自动恢复）。
-# 脚本与 workflow 均在 zx1447/zxyxuqi2。
-
 on:
   schedule:
     - cron: '17 */6 * * *'
   workflow_dispatch:
-
 concurrency:
   group: gemhost-keepalive
   cancel-in-progress: false
-
 permissions:
   contents: read
-
 jobs:
   keepalive:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
+      - name: Checkout GemHost branch
+        uses: actions/checkout@v4
         with:
-          python-version: '3.12'
-
-      - name: 检查并拉起
+          ref: gemhost
+          persist-credentials: false
+      - name: Test rules (simulated)
+        run: |
+          if ! python3 -m unittest -q test_gemhost.py > /tmp/gemhost-tests.log 2>&1; then
+            cat /tmp/gemhost-tests.log
+            exit 1
+          fi
+          echo '8 simulated unit tests passed.'
+      - name: Check all servers and start only when offline
         env:
           GEMHOST_EMAIL: ${{ secrets.GEMHOST_EMAIL }}
           GEMHOST_PASSWORD: ${{ secrets.GEMHOST_PASSWORD }}
