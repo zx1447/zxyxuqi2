@@ -25,14 +25,14 @@ concurrency:
 jobs:
   rescue:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
       - name: Checkout mcworldhost branch (scripts live there)
         uses: actions/checkout@v4
         with:
-          ref: main
+          ref: mcworldhost
           path: mcwh
 
       - uses: actions/setup-python@v5
@@ -79,17 +79,17 @@ jobs:
         run: |
           cd mcwh
           if [ "$MODE" = "status" ]; then
-            python .github/scripts/mcworldhost_status.py
+            python .github/legacy/mcworldhost_status.py
           elif [ "$MODE" = "dump" ]; then
-            python .github/scripts/mcworldhost_dump.py
+            python .github/legacy/mcworldhost_dump.py
           elif [ "$MODE" = "buy" ]; then
-            python .github/scripts/mcworldhost_buy.py
+            python .github/legacy/mcworldhost_buy.py
           elif [ "$MODE" = "probe" ]; then
-            python .github/scripts/mcworldhost_probe.py
+            python .github/legacy/mcworldhost_probe.py
           elif [ "$MODE" = "true" ]; then
-            python .github/scripts/mcworldhost_rescue.py --dry-run
+            python .github/legacy/mcworldhost_rescue.py --dry-run
           else
-            python .github/scripts/mcworldhost_rescue.py
+            python .github/legacy/mcworldhost_rescue.py
           fi
 
       - name: 回写挖到的 action id

@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: octagon
 
       - uses: actions/setup-node@v4
         with:

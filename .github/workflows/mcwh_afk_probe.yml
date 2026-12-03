@@ -28,12 +28,12 @@ concurrency:
 jobs:
   daily:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - name: Checkout mcworldhost branch (shared business branch)
         uses: actions/checkout@v4
         with:
-          ref: main
+          ref: mcworldhost
 
       - uses: actions/setup-python@v5
         with:
@@ -105,7 +105,7 @@ jobs:
           MCWH_PASSWORD: ${{ secrets.MCWH_PASSWORD }}
           MCWH_PROXY: ${{ env.WARP_OK == '1' && 'socks5://127.0.0.1:40000' || '' }}
           PROBE_MINUTES: ${{ github.event.inputs.minutes || '10' }}
-        run: python .github/scripts/mcwh_afk_probe.py
+        run: python .github/legacy/mcwh_afk_probe.py
 
       - name: Upload snapshots
         if: always()
