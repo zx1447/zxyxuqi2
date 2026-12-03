@@ -11,7 +11,7 @@ concurrency:
 jobs:
   daily:
     runs-on: ubuntu-24.04
-    timeout-minutes: 360
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -90,8 +90,8 @@ jobs:
           MCWH_PROXY: ${{ env.WARP_OK == '1' && 'socks5://127.0.0.1:40000' || 'socks5://127.0.0.1:17891' }}
           MCWH_BUY_7D_AT: '500'
           MCWH_BUY_24H_STOPGAP: '0'
-          MCWH_AFK_ENABLED: 'true'
-          MCWH_AFK_MAX_MINUTES: '300'
+          MCWH_AFK_ENABLED: 'false'
+          MCWH_AFK_MAX_MINUTES: '0'
         run: python .github/scripts/mcworldhost_daily.py
       - name: Upload snapshots
         if: always()

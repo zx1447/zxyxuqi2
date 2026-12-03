@@ -23,14 +23,14 @@ concurrency:
 jobs:
   patrol:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
       - name: Checkout mcworldhost branch (scripts live there)
         uses: actions/checkout@v4
         with:
-          ref: main
+          ref: mcworldhost
           path: mcwh
 
       - uses: actions/setup-python@v5
@@ -74,7 +74,7 @@ jobs:
           MCWH_MIN_HOURS: ${{ github.event.inputs.min_hours || '12' }}
         run: |
           cd mcwh
-          python .github/scripts/mcworldhost_autorenew.py
+          python .github/legacy/mcworldhost_autorenew.py
 
       - name: Upload snapshots
         if: always()

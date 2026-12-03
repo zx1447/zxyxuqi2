@@ -1,7 +1,7 @@
 name: MCWorldHost Extend Probe
 
 # /dashboard/extend 改版侦察（2026-12-03：用户报告 extend 页变成看广告续期）。
-# 派发器只负责调度与出口准备；业务脚本在 .github/scripts/mcwh_extend_probe.py。
+# 派发器只负责调度与出口准备；业务脚本在 .github/legacy/mcwh_extend_probe.py。
 # 只读侦察：不点击、不购买、不观看，dump 页面结构 + 截图。
 
 on:
@@ -22,11 +22,11 @@ concurrency:
 jobs:
   probe:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: mcworldhost
 
       - uses: actions/setup-python@v5
         with:
@@ -83,7 +83,7 @@ jobs:
           MCWH_EMAIL: ${{ secrets.MCWH_EMAIL }}
           MCWH_PASSWORD: ${{ secrets.MCWH_PASSWORD }}
           MCWH_PROXY: ${{ env.WARP_OK == '1' && 'socks5://127.0.0.1:40000' || '' }}
-        run: python .github/scripts/mcwh_extend_probe.py
+        run: python .github/legacy/mcwh_extend_probe.py
 
       - name: Upload snapshots
         if: always()
