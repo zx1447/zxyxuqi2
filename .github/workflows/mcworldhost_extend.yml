@@ -1,0 +1,108 @@
+name: MCWorldHost Extend (ad → +24h)
+
+# /dashboard/extend 看广告免费续 24 小时（2026-12-03 改版上线，每日 8 次）。
+# 三层触发对冲 GitHub cron 丢跑：
+#   1) 每 3 小时 cron（GitHub 免费版每 workflow 每天实际只放行约 1 格）；
+#   2) workflow_run 链——本仓库其它 11 个定时 workflow 任意一个完成即触发
+#      （实测它们每天合计完成 10+ 次）；排除 MCWorldHost 自己的 4 个 workflow，
+#      避免互相触发成死循环；
+#   3) 手动 dispatch。
+# 出口必须走 WARP：机房 IP 拿不到广告，服务端不计续期（AFK 时代实证）。
+# 每次续期都以 RSC runtimeExpiresAt 真实推进为准，不伪造状态。
+
+on:
+  schedule:
+    - cron: '53 */3 * * *'
+  workflow_run:
+    workflows: [Aurix AFK + Renew, Blinky Renew, BotHoster Keepalive, LemonHost AFK Claim, GemHost Keepalive, GGCart Renew, OpenGameNode Keepalive, Plugged Keepalive, Lev Bot Renew, Octagon Renew, SkyCastle AFK]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      budget_min:
+        description: '本轮预算分钟数（默认 30）'
+        required: false
+        default: '30'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mcwh-extend
+  cancel-in-progress: false
+
+jobs:
+  extend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --quiet playwright==1.58.0
+          python -m playwright install --with-deps chromium
+          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb
+
+      - name: Start Cloudflare WARP SOCKS5 proxy
+        run: |
+          set -e
+          mkdir -p /tmp/warp && cd /tmp/warp
+          curl -fsSL -o wgcf https://github.com/ViRb3/wgcf/releases/download/v2.2.32/wgcf_2.2.32_linux_amd64
+          chmod +x wgcf
+          curl -fsSL -o wireproxy.tar.gz https://github.com/windtf/wireproxy/releases/download/v1.1.3/wireproxy_linux_amd64.tar.gz
+          tar -xzf wireproxy.tar.gz && chmod +x wireproxy
+
+          WARP_PROFILE="${{ secrets.MCWH_WARP_PROFILE }}"
+          if [ -n "$WARP_PROFILE" ]; then
+            echo "♻️ 使用已保存的 WARP 配置（避免 wgcf register 撞 429）"
+            printf '%s\n[Socks5]\nBindAddress = 127.0.0.1:40000\n' "$WARP_PROFILE" > wgcf-profile.conf
+          else
+            echo "⚠️ 没有 MCWH_WARP_PROFILE，尝试现场注册"
+            if ./wgcf register --accept-tos && ./wgcf generate; then
+              printf '\n[Socks5]\nBindAddress = 127.0.0.1:40000\n' >> wgcf-profile.conf
+            else
+              echo "::error::wgcf register 失败（多半是 429 限流）。跳过 WARP。"
+              echo "WARP_OK=0" >> $GITHUB_ENV
+              exit 0
+            fi
+          fi
+
+          nohup ./wireproxy -c wgcf-profile.conf > /tmp/warp/wireproxy.log 2>&1 &
+          ok=0
+          for i in $(seq 1 25); do
+            if curl -fsS --max-time 6 -x socks5h://127.0.0.1:40000 https://www.cloudflare.com/cdn-cgi/trace > /tmp/warp/trace; then ok=1; break; fi
+            sleep 1
+          done
+          if [ "$ok" = "1" ]; then
+            echo "WARP_OK=1" >> $GITHUB_ENV
+            echo "=== WARP trace ==="
+            grep -E '^(ip|loc|warp)=' /tmp/warp/trace
+          else
+            echo "::warning::WARP 未连上，本轮退回直连（大概率不计续期）"
+            echo "WARP_OK=0" >> $GITHUB_ENV
+            tail -20 /tmp/warp/wireproxy.log
+          fi
+
+      - name: Watch extend ads
+        env:
+          MCWH_EMAIL: ${{ secrets.MCWH_EMAIL }}
+          MCWH_PASSWORD: ${{ secrets.MCWH_PASSWORD }}
+          MCWH_PROXY: ${{ env.WARP_OK == '1' && 'socks5://127.0.0.1:40000' || '' }}
+          MCWH_EXTEND_BUDGET_MIN: ${{ github.event.inputs.budget_min || '30' }}
+        run: python .github/scripts/mcwh_extend.py
+
+      - name: Upload snapshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mcwh-extend
+          path: |
+            mcwh_debug_*.png
+            mcwh_debug_*.txt
+          if-no-files-found: ignore
