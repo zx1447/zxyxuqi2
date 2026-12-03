@@ -69,7 +69,7 @@ jobs:
           AFK_SUBSCRIPTION_URL: ${{ secrets.AFK_SUBSCRIPTION_URL }}
         run: |
           set -eu
-          python .github/scripts/mcwh_subscription_proxy.py
+          python .github/legacy/mcwh_subscription_proxy.py
           curl -fsSL --max-time 45 -o /tmp/xray.zip https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-64.zip
           echo 'b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82  /tmp/xray.zip' | sha256sum -c -
           unzip -qo /tmp/xray.zip xray -d /tmp/xray
@@ -92,7 +92,7 @@ jobs:
           MCWH_BUY_24H_STOPGAP: '0'
           MCWH_AFK_ENABLED: 'false'
           MCWH_AFK_MAX_MINUTES: '0'
-        run: python .github/scripts/mcworldhost_daily.py
+        run: python .github/legacy/mcworldhost_daily.py
       - name: Upload snapshots
         if: always()
         uses: actions/upload-artifact@v4
