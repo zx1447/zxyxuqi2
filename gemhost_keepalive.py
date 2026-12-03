@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Every six hours, inspect GemHost servers and start only those offline."""
+"""Every four hours, inspect GemHost servers and start only those offline."""
 import http.cookiejar
 import json
 import os
