@@ -13,7 +13,11 @@ import re
 import sys
 import time
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+# 兼容两种布局：本脚本放 .github/legacy/（业务分支）或 .github/scripts/（旧位置）；
+# mcworldhost_cf.py 在业务分支的 .github/scripts/ 下。
+_HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, _HERE)
+sys.path.insert(1, os.path.join(os.path.dirname(_HERE), "scripts"))
 from mcworldhost_cf import open_session, sign_in, _debug_snapshot  # noqa: E402
 
 BASE = "https://mcworldhost.de"
