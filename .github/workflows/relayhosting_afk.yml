@@ -2,22 +2,27 @@ name: RelayHosting AFK
 on:
   workflow_dispatch:
     inputs:
-      smoke:
-        description: 'Run a short end-to-end verification'
-        type: boolean
-        default: false
-  schedule:
-    - cron: '31 */6 * * *'
-permissions:
-  contents: read
+      mode:
+        description: 'Continuous cycle or one-off tests'
+        type: choice
+        options:
+          - continuous
+          - smoke
+          - chain-test
+        default: continuous
+permissions: {}
 concurrency:
   group: relayhosting-afk
   cancel-in-progress: false
 jobs:
   afk:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 360
+    permissions:
+      contents: read
     steps:
+      - name: Set deadline with verification and cleanup reserve
+        run: echo "RELAY_DEADLINE_EPOCH=$(($(date +%s) + 21300))" >> "$GITHUB_ENV"
       - name: Checkout isolated RelayHosting branch
         uses: actions/checkout@v4
         with:
@@ -34,9 +39,36 @@ jobs:
           sudo apt-get install -y xvfb xauth
       - name: Test logic
         run: python -m unittest -v test_relay_afk.py
-      - name: Open AFK page and verify actual coin balance
+      - name: Open AFK page until deadline and verify real balance
         env:
           RELAY_DISCORD_TOKEN: ${{ secrets.RELAY_DISCORD_TOKEN }}
-          RELAY_SMOKE_TEST: ${{ inputs.smoke && 'true' || 'false' }}
+          RELAY_MODE: ${{ inputs.mode }}
           RELAY_HEADED: 'true'
         run: xvfb-run -a python relay_afk.py
+  cooldown:
+    if: ${{ needs.afk.result == 'success' && inputs.mode != 'smoke' }}
+    needs: afk
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    permissions:
+      actions: write
+    steps:
+      - name: Cool down and dispatch the next run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ inputs.mode }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          if [ "$MODE" = chain-test ]; then
+            echo 'Testing dispatch with a short cooldown; next run is one-off smoke.'
+            sleep 5
+            next=smoke
+          else
+            echo 'Cooling down 3600 seconds after the AFK job finished.'
+            sleep 3600
+            next=continuous
+          fi
+          gh api --method POST "repos/$GH_REPO/actions/workflows/relayhosting_afk.yml/dispatches" \
+            -f ref=main -f "inputs[mode]=$next" --silent
+          echo "Next workflow dispatched: $next"
