@@ -36,8 +36,16 @@ jobs:
                       error_data=json.loads(raw)
                       if isinstance(error_data,dict):
                           print('ERROR KEYS',list(error_data.keys()),flush=True)
-                          for item in (error_data.get('errors') or [])[:2]:
-                              if isinstance(item,dict):print('ERROR CODE',str(item.get('code',''))[:100], 'STATUS',item.get('status'),flush=True)
+                          def safe_value(obj):
+                              if isinstance(obj,dict):
+                                  for k,v in obj.items():
+                                      if k.lower() in ('message','detail','code','status','title','error') and isinstance(v,(str,int)):
+                                          v=str(v).replace(key,'[redacted]')
+                                          print('ERROR DETAIL',k,v[:200],flush=True)
+                                      elif isinstance(v,(dict,list)):safe_value(v)
+                              elif isinstance(obj,list):
+                                  for value in obj[:4]:safe_value(value)
+                          safe_value(error_data)
                   except (ValueError,UnicodeDecodeError):
                       import re
                       title=re.search(rb'<title[^>]*>(.*?)</title>',raw,re.I|re.S)
