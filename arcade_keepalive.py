@@ -113,25 +113,23 @@ def main():
     SERVER_ID = s["id"]
 
     ls = (s.get("lastStop") or {}).get("at")
+    age_days = (time.time() * 1000 - ls) / 86400000 if ls else 0
+    status = s["status"]
     print("== 当前状态 ==")
     show(s)
 
-    status = s["status"]
-    if status in ("creating", "waking", "queued"):
+    if FORCE:
+        print(f"FORCE=1，无视一切条件强制跑一轮 停止→{STOP_WAIT_SEC}秒→启动。")
+    elif status in ("creating", "waking", "queued"):
         print("服务器正在创建/唤醒，等它落定后再算。本轮跳过。")
         wait_for(lambda d: d["status"] not in ("creating", "waking", "queued"), "落定", 600)
         return
-
-    if status not in IDLE_STATUSES and not ls:
+    elif status not in IDLE_STATUSES and not ls:
         print("服务器在运行且还没有 lastStop（新建服首启），无需保活循环。本轮跳过。")
         return
-
-    age_days = (time.time() * 1000 - ls) / 86400000 if ls else 0
-    if not FORCE and ls and age_days < CYCLE_DAYS:
+    elif ls and age_days < CYCLE_DAYS:
         print(f"距上次停止仅 {age_days:.1f} 天 < {CYCLE_DAYS} 天，本轮跳过。")
         return
-    if FORCE:
-        print(f"FORCE=1，无视 {age_days:.1f} 天间隔强制跑一轮。")
 
     # 1) 停止（只在运行时需要停）
     if status not in IDLE_STATUSES:
