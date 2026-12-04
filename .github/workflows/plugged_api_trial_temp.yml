@@ -31,6 +31,17 @@ jobs:
                       code,raw=res.status,res.read()
               except urllib.error.HTTPError as e:
                   code,raw=e.code,e.read()
+                  print('HTTP ERROR metadata:', 'status',code, 'content-type',e.headers.get('Content-Type','').split(';')[0], 'cf-mitigated',e.headers.get('cf-mitigated','none'),flush=True)
+                  try:
+                      error_data=json.loads(raw)
+                      if isinstance(error_data,dict):
+                          print('ERROR KEYS',list(error_data.keys()),flush=True)
+                          for item in (error_data.get('errors') or [])[:2]:
+                              if isinstance(item,dict):print('ERROR CODE',str(item.get('code',''))[:100], 'STATUS',item.get('status'),flush=True)
+                  except (ValueError,UnicodeDecodeError):
+                      import re
+                      title=re.search(rb'<title[^>]*>(.*?)</title>',raw,re.I|re.S)
+                      if title:print('ERROR PAGE TITLE',title.group(1).decode(errors='replace')[:100],flush=True)
               try:body=json.loads(raw) if raw else {}
               except (ValueError,UnicodeDecodeError):body={}
               return code,body if isinstance(body,dict) else {}
