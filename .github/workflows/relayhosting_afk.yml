@@ -1,0 +1,40 @@
+name: RelayHosting AFK
+on:
+  workflow_dispatch:
+    inputs:
+      smoke:
+        description: 'Run a short end-to-end verification'
+        type: boolean
+        default: false
+  schedule:
+    - cron: '31 */6 * * *'
+permissions:
+  contents: read
+concurrency:
+  group: relayhosting-afk
+  cancel-in-progress: false
+jobs:
+  afk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout isolated RelayHosting branch
+        uses: actions/checkout@v4
+        with:
+          ref: relayhosting
+          persist-credentials: false
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install browser and libraries
+        run: |
+          python -m pip install 'playwright==1.56.0' 'requests>=2.32,<3'
+          python -m playwright install --with-deps chromium
+      - name: Test logic
+        run: python -m unittest -v test_relay_afk.py
+      - name: Open AFK page and verify actual coin balance
+        env:
+          RELAY_DISCORD_TOKEN: ${{ secrets.RELAY_DISCORD_TOKEN }}
+          RELAY_SMOKE_TEST: ${{ inputs.smoke && 'true' || 'false' }}
+        run: python relay_afk.py
