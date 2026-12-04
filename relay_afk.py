@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""Open the real RelayHosting AFK page and verify the actual balance change."""
+import os, re, sys, time
+from urllib.parse import urlparse
+import requests
+from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeout
+
+DASH = 'https://dashboard.relayhosting.xyz'
+DISCORD = 'https://discord.com/api/v10'
+EXPECTED_USER = 'ajkvip'
+CLIENT_ID = '1574885277577642034'
+OAUTH = {'client_id': CLIENT_ID, 'redirect_uri': DASH + '/callback', 'response_type': 'code', 'scope': 'identify email guilds.join guilds'}
+
+
+def parse_coins(text):
+    m = re.search(r'\bCoins\s*:\s*([0-9]+)\b', text, re.I)
+    if not m:
+        raise RuntimeError('Coin balance missing from account menu')
+    return int(m.group(1))
+
+
+def callback_ok(location):
+    p = urlparse(location)
+    return p.scheme == 'https' and p.netloc == 'dashboard.relayhosting.xyz' and p.path == '/callback' and bool(p.query)
+
+
+def oauth_login(token):
+    headers = {'Authorization': token, 'Accept': 'application/json'}
+    r = requests.get(DISCORD + '/users/@me', headers=headers, timeout=25, allow_redirects=False)
+    if r.status_code != 200:
+        raise RuntimeError(f'Discord identity HTTP {r.status_code}')
+    if r.json().get('username', '').lower() != EXPECTED_USER:
+        raise RuntimeError('Discord identity mismatch; refusing to authorize')
+    r = requests.post(DISCORD + '/oauth2/authorize', params=OAUTH, headers=headers,
+                      json={'authorize': True, 'permissions': '0'}, timeout=25, allow_redirects=False)
+    if r.status_code != 200:
+        raise RuntimeError(f'Discord authorization HTTP {r.status_code}')
+    location = r.json().get('location', '')
+    if not callback_ok(location):
+        raise RuntimeError('Unexpected OAuth callback; stopping')
+    return location
+
+
+def require_afk(page):
+    u = urlparse(page.url)
+    if u.scheme != 'https' or u.netloc != 'dashboard.relayhosting.xyz' or u.path != '/afk':
+        raise RuntimeError('Not on authenticated RelayHosting AFK page')
+    text = page.locator('body').inner_text(timeout=12000)
+    if 'Verification required' in text or 'Verification failed' in text:
+        raise RuntimeError('RelayHosting security verification required')
+    if 'AFK Page' not in text or 'Websocket status: Connected!' not in text:
+        raise RuntimeError('AFK WebSocket not connected')
+    return text
+
+
+def balance(page):
+    item = page.get_by_text(EXPECTED_USER, exact=True).first
+    item.wait_for(state='visible', timeout=15000)
+    item.click(timeout=10000)
+    try:
+        page.wait_for_function("() => /Coins\\s*:\\s*\\d+/.test(document.body.innerText)", timeout=15000)
+        return parse_coins(page.locator('body').inner_text())
+    finally:
+        item.click(timeout=10000)
+
+
+def run(duration):
+    token = os.environ.get('RELAY_DISCORD_TOKEN', '')
+    if not token:
+        raise RuntimeError('RELAY_DISCORD_TOKEN missing')
+    location = oauth_login(token)
+    print('Discord identity: ajkvip; authorized RelayHosting.', flush=True)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True, args=['--no-sandbox'])
+        context = browser.new_context()
+        page = context.new_page()
+        try:
+            page.goto(location, wait_until='domcontentloaded', timeout=45000)
+            # The callback runs JavaScript to establish the actual panel session.
+            page.wait_for_url(re.compile(r'^https://dashboard\.relayhosting\.xyz/(?:dashboard|afk)(?:[/?#]|$)'), timeout=45000)
+            page.goto(DASH + '/afk', wait_until='domcontentloaded', timeout=45000)
+            page.wait_for_timeout(6000)
+            require_afk(page)
+            before = balance(page)
+            print('Balance before:', before, '; websocket connected', flush=True)
+            deadline = time.monotonic() + duration
+            while True:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    break
+                page.wait_for_timeout(min(30000, int(left * 1000)))
+                require_afk(page)
+            # The displayed menu is initially populated once; reload to fetch real current balance.
+            page.reload(wait_until='domcontentloaded', timeout=45000)
+            page.wait_for_timeout(6000)
+            require_afk(page)
+            after = balance(page)
+            print('Balance after:', after, '; change:', after - before, flush=True)
+            if after <= before:
+                raise RuntimeError('No increase confirmed; AFK reward not verified')
+            print('Verified real coin increase.', flush=True)
+        finally:
+            context.close()
+            browser.close()
+
+
+def main():
+    # Fixed presets, not a user-specified run length. Job timeout is the hard limit.
+    duration = 85 if os.environ.get('RELAY_SMOKE_TEST') == 'true' else 600
+    try:
+        run(duration)
+    except (Exception, KeyboardInterrupt) as e:
+        # Do not print exceptions: they can contain OAuth codes or URLs with credentials.
+        safe = str(e) if isinstance(e, RuntimeError) else type(e).__name__
+        print('FAILED:', safe, flush=True)
+        sys.exit(1)
+
+if __name__ == '__main__':
+    main()
