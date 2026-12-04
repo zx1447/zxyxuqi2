@@ -64,7 +64,7 @@ def balance(page):
         item.click(timeout=10000)
 
 
-def run(duration):
+def run(mode):
     token = os.environ.get('RELAY_DISCORD_TOKEN', '')
     if not token:
         raise RuntimeError('RELAY_DISCORD_TOKEN missing')
@@ -89,13 +89,27 @@ def run(duration):
             require_afk(page)
             before = balance(page)
             print('Balance before:', before, '; websocket connected', flush=True)
-            deadline = time.monotonic() + duration
+            if mode in ('smoke', 'chain-test'):
+                deadline = time.monotonic() + 85
+            elif mode == 'continuous':
+                job_deadline = int(os.environ.get('RELAY_DEADLINE_EPOCH', '0'))
+                remaining = job_deadline - time.time()
+                if remaining < 90:
+                    raise RuntimeError('Not enough job time remains to verify rewards')
+                deadline = time.monotonic() + remaining
+            else:
+                raise RuntimeError('Unknown mode')
+            print('AFK running until the job deadline, with verification reserve.', flush=True)
+            next_report = time.monotonic() + 600
             while True:
                 left = deadline - time.monotonic()
                 if left <= 0:
                     break
                 page.wait_for_timeout(min(30000, int(left * 1000)))
                 require_afk(page)
+                if time.monotonic() >= next_report:
+                    print('AFK page and WebSocket still connected.', flush=True)
+                    next_report = time.monotonic() + 600
             # The displayed menu is initially populated once; reload to fetch real current balance.
             page.reload(wait_until='domcontentloaded', timeout=45000)
             page.wait_for_timeout(6000)
@@ -111,10 +125,9 @@ def run(duration):
 
 
 def main():
-    # Fixed presets, not a user-specified run length. Job timeout is the hard limit.
-    duration = 85 if os.environ.get('RELAY_SMOKE_TEST') == 'true' else 600
+    mode = os.environ.get('RELAY_MODE', 'continuous')
     try:
-        run(duration)
+        run(mode)
     except (Exception, KeyboardInterrupt) as e:
         # Do not print exceptions: they can contain OAuth codes or URLs with credentials.
         safe = str(e) if isinstance(e, RuntimeError) else type(e).__name__
