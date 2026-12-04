@@ -45,6 +45,8 @@ jobs:
                                       elif isinstance(v,(dict,list)):safe_value(v)
                               elif isinstance(obj,list):
                                   for value in obj[:4]:safe_value(value)
+                              elif isinstance(obj,str):
+                                  print('ERROR DETAIL',obj.replace(key,'[redacted]')[:200],flush=True)
                           safe_value(error_data)
                   except (ValueError,UnicodeDecodeError):
                       import re
