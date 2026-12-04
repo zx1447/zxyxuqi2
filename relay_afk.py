@@ -75,7 +75,13 @@ def run(duration):
         context = browser.new_context()
         page = context.new_page()
         try:
-            page.goto(location, wait_until='domcontentloaded', timeout=45000)
+            response = page.goto(location, wait_until='domcontentloaded', timeout=45000)
+            print('OAuth callback HTTP:', response.status if response else 'no response', flush=True)
+            page.wait_for_timeout(10000)
+            print('Callback landing host/path:', urlparse(page.url).hostname, urlparse(page.url).path, flush=True)
+            title = page.title().lower()
+            if 'just a moment' in title or 'attention required' in title:
+                raise RuntimeError('Cloudflare challenge on dashboard callback')
             # The callback runs JavaScript to establish the actual panel session.
             page.wait_for_url(re.compile(r'^https://dashboard\.relayhosting\.xyz/(?:dashboard|afk)(?:[/?#]|$)'), timeout=45000)
             page.goto(DASH + '/afk', wait_until='domcontentloaded', timeout=45000)
