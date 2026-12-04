@@ -8,7 +8,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   trial:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, plugged-trial-once]
     timeout-minutes: 7
     steps:
       - name: Check Plugged, start only if stopped, verify state
