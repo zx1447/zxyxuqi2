@@ -71,7 +71,7 @@ def run(duration):
     location = oauth_login(token)
     print('Discord identity: ajkvip; authorized RelayHosting.', flush=True)
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(headless=True, args=['--no-sandbox'])
+        browser = pw.chromium.launch(headless=os.environ.get('RELAY_HEADED') != 'true', args=['--no-sandbox'])
         context = browser.new_context()
         page = context.new_page()
         try:
