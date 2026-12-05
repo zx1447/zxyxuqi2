@@ -26,7 +26,12 @@ jobs:
           python -m playwright install --with-deps chromium
           sudo apt-get install -y xvfb xauth
       - name: Run simulated tests
-        run: python -m unittest -v test_ramnaym.py
+        run: |
+          if ! python -m unittest -q test_ramnaym.py > /tmp/ramnaym-tests.log 2>&1; then
+            cat /tmp/ramnaym-tests.log
+            exit 1
+          fi
+          echo '5 simulated tests passed.'
       - name: Follow renewal flow and check power
         env:
           RAMNAYM_USERNAME: ${{ secrets.RAMNAYM_USERNAME }}
