@@ -51,7 +51,8 @@ def require_afk(page):
     if 'AFK Page' not in text or 'Websocket status: Connected!' not in text:
         match = re.search(r'Websocket status\s*:\s*([A-Za-z !-]{1,32})', text, re.I)
         status = match.group(1).strip() if match else 'not shown'
-        raise RuntimeError(f'AFK WebSocket not connected (heading={"AFK Page" in text}, status={status})')
+        flags = [word for word in ('cloudflare', 'verify', 'verification', 'captcha', 'forbidden', 'blocked', 'error', 'advert', 'adblock', 'rate limit', 'not eligible', 'unavailable') if word in text.lower()]
+        raise RuntimeError(f'AFK WebSocket not connected (heading={"AFK Page" in text}, status={status}, flags={flags})')
     return text
 
 
@@ -86,7 +87,8 @@ def run(mode):
                 raise RuntimeError('Cloudflare challenge on dashboard callback')
             # The callback runs JavaScript to establish the actual panel session.
             page.wait_for_url(re.compile(r'^https://dashboard\.relayhosting\.xyz/(?:dashboard|afk)(?:[/?#]|$)'), timeout=45000)
-            page.goto(DASH + '/afk', wait_until='domcontentloaded', timeout=45000)
+            afk_response = page.goto(DASH + '/afk', wait_until='domcontentloaded', timeout=45000)
+            print('AFK page HTTP:', afk_response.status if afk_response else 'no response', flush=True)
             try:
                 page.wait_for_function("() => /Websocket status: Connected!|Verification required|Verification failed/i.test(document.body.innerText)", timeout=30000)
             except PlaywrightTimeout:
