@@ -7,3 +7,7 @@ Run `RelayHosting AFK` in `continuous` mode to start the cycle. When a long AFK 
 For tests, `smoke` opens the real AFK page briefly with no follow-up. `chain-test` runs a short real AFK test and a five-second cooldown that dispatches exactly one non-chaining `smoke` run. Tests can earn real coins. 6-hour continuity and 1-hour cooldown are not proven by a short test.
 
 Secret `RELAY_DISCORD_TOKEN` is the authorized Discord user account token; never commit it. OAuth scopes are identify, email, guilds, and guilds.join. Using a user token for automation may violate Discord rules. GitHub-hosted runners are not intended for unrelated sustained AFK activity and this usage can result in restrictions or suspension. The provider's AFK automation rules are not independently confirmed; an hourly cooldown job also consumes a GitHub runner. Balance changes from other activity can affect attribution. Verify the service and provider rules and monitor runs.
+
+## Most recent connectivity check
+
+The authorized Discord account still signs in and the AFK page works in a local browser; a short real check verified a one-coin increase. On GitHub-hosted Ubuntu 24.04, the same authenticated browser receives HTTP 403 and a Cloudflare security verification page on `/afk`. The workflow fails visibly without bypassing it. Do not start a continuous cycle until a supported runner/network can access the page and the actual long run and cooldown are verified. The prior long run ended after about 27 minutes, not six hours.
