@@ -49,7 +49,9 @@ def require_afk(page):
     if 'Verification required' in text or 'Verification failed' in text:
         raise RuntimeError('RelayHosting security verification required')
     if 'AFK Page' not in text or 'Websocket status: Connected!' not in text:
-        raise RuntimeError('AFK WebSocket not connected')
+        match = re.search(r'Websocket status\s*:\s*([A-Za-z !-]{1,32})', text, re.I)
+        status = match.group(1).strip() if match else 'not shown'
+        raise RuntimeError(f'AFK WebSocket not connected (heading={"AFK Page" in text}, status={status})')
     return text
 
 
@@ -85,7 +87,10 @@ def run(mode):
             # The callback runs JavaScript to establish the actual panel session.
             page.wait_for_url(re.compile(r'^https://dashboard\.relayhosting\.xyz/(?:dashboard|afk)(?:[/?#]|$)'), timeout=45000)
             page.goto(DASH + '/afk', wait_until='domcontentloaded', timeout=45000)
-            page.wait_for_timeout(6000)
+            try:
+                page.wait_for_function("() => /Websocket status: Connected!|Verification required|Verification failed/i.test(document.body.innerText)", timeout=30000)
+            except PlaywrightTimeout:
+                pass
             require_afk(page)
             before = balance(page)
             print('Balance before:', before, '; websocket connected', flush=True)
