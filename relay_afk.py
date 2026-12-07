@@ -89,6 +89,8 @@ def run(mode):
             page.wait_for_url(re.compile(r'^https://dashboard\.relayhosting\.xyz/(?:dashboard|afk)(?:[/?#]|$)'), timeout=45000)
             afk_response = page.goto(DASH + '/afk', wait_until='domcontentloaded', timeout=45000)
             print('AFK page HTTP:', afk_response.status if afk_response else 'no response', flush=True)
+            if afk_response and afk_response.status == 403:
+                raise RuntimeError('AFK page returned HTTP 403; site security verification blocked this runner')
             try:
                 page.wait_for_function("() => /Websocket status: Connected!|Verification required|Verification failed/i.test(document.body.innerText)", timeout=30000)
             except PlaywrightTimeout:
