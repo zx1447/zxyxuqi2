@@ -10,22 +10,18 @@ name: SkyCastle AFK
 #
 # 代码在 skycastle 分支，workflow 在 main（分支结构约定）。
 
-# ⚠️ 日限额（GET /api/user/billingafk/status 实测）：
-#     max_credits_per_day       50
-#     max_sessions_per_day      3      ← 一天最多 3 次 start/stop
-#     max_time_per_day_seconds  30000  (8.33h，远用不完)
-#     credits_per_minute        0.1    → 14 分钟 ≈ 1.4 credit
-#   所以 cron 每 6 小时（4 次/天）正好接近上限；脚本内还会读 sessions_today 自检，
-#   用尽即跳过，不会白白浪费一次启动。
+# 三轮相隔八小时；每轮上限 185 分钟（65 秒心跳，给每日 500 次收益心跳留余量）。
+# 每次心跳后重新读取日限额，额度、时间或会话用尽则停止；无接力。
+# GitHub Actions 是共享托管 runner；长时间 AFK 存在用量及平台规则风险。
 on:
   schedule:
-    - cron: '41 */6 * * *'
+    - cron: '41 1,9,17 * * *'
   workflow_dispatch:
     inputs:
       run_minutes:
-        description: '本轮上限（分钟，最多 12，给登录留时间）'
+        description: '本轮上限（分钟，最多 185；短测可用 12）'
         required: false
-        default: '12'
+        default: '185'
       mode:
         description: 'probe（只验证连通+鉴权）/ afk（正常挂机）'
         required: false
@@ -45,7 +41,7 @@ permissions:
 jobs:
   afk:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 200
     steps:
       - uses: actions/checkout@v4
         with:
@@ -59,6 +55,9 @@ jobs:
         run: |
           pip install --upgrade pip
           pip install requests requests[socks]
+
+      - name: 日限额保护测试
+        run: python -m unittest -v test_daily_limits.py
 
       - name: 连通性 + 鉴权自检
         id: probe
@@ -74,7 +73,7 @@ jobs:
         env:
           SC_DISCORD_TOKEN: ${{ secrets.SC_DISCORD_TOKEN || secrets.DISCORD_TOKEN }}
           SC_WORK_INTERVAL: '65'
-          SC_MAX_MINUTES: ${{ github.event.inputs.run_minutes || '12' }}
+          SC_MAX_MINUTES: ${{ github.event.inputs.run_minutes || '185' }}
           SC_PROXY: ${{ github.event.inputs.use_proxy == 'true' && secrets.SC_PROXY || '' }}
         run: python3 skycastle_afk.py
 
