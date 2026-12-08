@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Claim at most one no-external-link ShortLink every 30 minutes."""
+"""Claim up to nine no-external-link ShortLinks per job, spaced by 40 minutes."""
 import datetime as dt
 import os
+import math
 import sys
 import time
 from volyx import Client, UTC
@@ -14,19 +15,26 @@ def parse_time(value):
     return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC)
 
 
-def ready(transactions, now):
+def remaining_wait(transactions, now):
     if not isinstance(transactions, list):
         raise ValueError('transaction list missing')
-    cutoff = now - dt.timedelta(minutes=30)
+    cutoff = now - dt.timedelta(minutes=40)
+    times = []
     for tx in transactions:
         if not isinstance(tx, dict):
             raise ValueError('invalid transaction')
-        if tx.get('type') == 'shortlink' and parse_time(tx.get('created_at')) > cutoff:
-            return False
-    # API only returns the last 40; do not guess if they don't cover the entire window.
+        if tx.get('type') == 'shortlink':
+            times.append(parse_time(tx.get('created_at')))
+    if times and max(times) > cutoff:
+        return max(1, math.ceil((max(times) + dt.timedelta(minutes=40) - now).total_seconds()))
+    # API only returns 40 rows; when history does not span the cooldown, fail closed.
     if len(transactions) >= 40 and min(parse_time(x.get('created_at')) for x in transactions) > cutoff:
-        raise ValueError('transaction history does not cover last 30 minutes')
-    return True
+        raise ValueError('transaction history does not cover last 40 minutes')
+    return 0
+
+
+def ready(transactions, now):
+    return remaining_wait(transactions, now) == 0
 
 
 def pick_provider(providers):
@@ -57,13 +65,14 @@ def run():
     user = c.user()
     summary = c.request('/api/economy/summary')
     txs = summary.get('transactions')
-    if not ready(txs, dt.datetime.now(UTC)):
-        print('A ShortLink was claimed within 30 minutes; skip', flush=True)
-        return
+    wait = remaining_wait(txs, dt.datetime.now(UTC))
+    if wait:
+        print(f'Last ShortLink is too recent; wait {wait}s', flush=True)
+        return ('wait', wait)
     p = pick_provider(summary.get('providers'))
     if p is None:
-        print('Provider quota exhausted; skip', flush=True)
-        return
+        print('Provider quota exhausted; stop', flush=True)
+        return ('capped', 0)
     ids = {t.get('id') for t in txs}
     print(f"Provider {p['name']}: {p['claims_used']}/{p['max_claims']} used; balance {user['credits']}", flush=True)
     start = c.request('/api/economy/shortlinks/start', {'provider_id': p['id']})
@@ -84,11 +93,38 @@ def run():
     if not new_transactions:
         raise RuntimeError('claim not verified in transaction ledger')
     print(f"Verified ShortLink reward +{reward}; balance {user['credits']} -> {after['credits']}", flush=True)
+    return ('claimed', 0)
+
+
+def loop(max_claims=9, budget_seconds=345 * 60):
+    deadline = time.monotonic() + budget_seconds
+    count = 0
+    while count < max_claims:
+        if time.monotonic() >= deadline:
+            print(f'Time budget reached; completed {count} claims', flush=True)
+            return
+        state, wait = run()
+        if state == 'capped':
+            print(f'Completed {count} claims before provider cap', flush=True)
+            return
+        if state == 'claimed':
+            count += 1
+            if count == max_claims:
+                print(f'Completed maximum {count} claims', flush=True)
+                return
+            wait = 40 * 60
+        elif state != 'wait' or wait <= 0:
+            raise RuntimeError('unexpected loop state')
+        if time.monotonic() + wait + 60 > deadline:
+            print(f'Not enough job time to wait; completed {count} claims', flush=True)
+            return
+        print(f'Waiting {wait}s before next check ({count}/{max_claims} claims)', flush=True)
+        time.sleep(wait)
 
 
 if __name__ == '__main__':
     try:
-        run()
+        loop()
     except Exception as e:
         print(f'FAILED: {type(e).__name__}: {e}', file=sys.stderr, flush=True)
         sys.exit(1)
