@@ -70,9 +70,16 @@ jobs:
           warp-cli --accept-tos proxy port 40001
           warp-cli --accept-tos connect
           sleep 4
-          echo "WARP_OK=1" >> "$GITHUB_ENV"
           echo "=== WARP SOCKS5 PROXY CHECK ==="
-          curl -fsS -x socks5h://127.0.0.1:40001 https://www.cloudflare.com/cdn-cgi/trace | grep -E '^(ip|loc|warp)=' || true
+          TRACE=$(curl -fsS -m 15 -x socks5h://127.0.0.1:40001 https://www.cloudflare.com/cdn-cgi/trace 2>/dev/null || true)
+          echo "$TRACE" | grep -E '^(ip|loc|warp)=' || true
+          # 注册"成功"但隧道不通的情况实测出现过：只有 trace 拿到 ip 才允许走代理
+          if echo "$TRACE" | grep -q '^ip='; then
+            echo "WARP_OK=1" >> "$GITHUB_ENV"
+          else
+            echo "::warning::WARP 已注册但 SOCKS5 隧道不通，改直连模式（脚本会再自动重试）"
+            echo "WARP_OK=0" >> "$GITHUB_ENV"
+          fi
 
       - name: 过 CF + 登录 + 续期
         env:
