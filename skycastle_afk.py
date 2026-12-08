@@ -35,7 +35,7 @@
   SC_PROXY           可选 "socks5h://127.0.0.1:10809"
                      ⚠️ 默认**不使用**。只有确认 runner 出口被封时才配。
   SC_WORK_INTERVAL   work 间隔秒，默认 65（服务端限 60s，留余量）
-  SC_MAX_MINUTES     单轮上限分钟，默认 12，最大 12
+  SC_MAX_MINUTES     单轮上限分钟，默认 185，最大 185
 
 用法：
   python3 skycastle_afk.py --dry      只打印计划，不发请求
@@ -61,7 +61,7 @@ BASE = (os.environ.get("SC_BASE") or "https://panel.skycastle.us").rstrip("/")
 DISCORD_TOKEN = (os.environ.get("SC_DISCORD_TOKEN") or "").strip()
 PROXY = (os.environ.get("SC_PROXY") or "").strip()
 WORK_INTERVAL = int(os.environ.get("SC_WORK_INTERVAL") or 65)  # 服务端硬限 60s，留 5s 余量
-MAX_MINUTES = min(12, max(1, int(os.environ.get("SC_MAX_MINUTES") or 12)))
+MAX_MINUTES = min(185, max(1, int(os.environ.get("SC_MAX_MINUTES") or 185)))
 STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "skycastle_state.json")
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -166,7 +166,7 @@ def login(s, st):
     r2 = s.get(loc, timeout=40, allow_redirects=True)
     handoff = urllib.parse.parse_qs(urllib.parse.urlparse(r2.url).query).get("discord_token", [""])[0]
     if not handoff:
-        log(f"❌ 未拿到 discord_token（落地：{r2.url[:120]}）")
+        log("❌ 未拿到 discord_token（授权回调未完成）")
         return False
 
     r3 = s.put(BASE + "/api/user/auth/login", json={"discord_token": handoff}, timeout=40)
@@ -326,6 +326,33 @@ def afk_status(s):
     return d or {}
 
 
+def check_daily_limits(info, check_sessions=True):
+    """Fail closed when status/limits are absent; never interpret numbers as strings."""
+    if not isinstance(info, dict) or info.get("is_enabled") is False:
+        raise ValueError("AFK disabled or status unavailable")
+    usage, limits = info.get("daily_usage"), info.get("daily_limits")
+    if not isinstance(usage, dict) or not isinstance(limits, dict):
+        raise ValueError("daily usage or limits unavailable")
+    try:
+        credits = float(usage["credits_earned_today"])
+        seconds = float(usage["time_seconds_today"])
+        sessions = int(usage["sessions_today"])
+        max_credits = float(limits["max_credits_per_day"])
+        max_seconds = float(limits["max_time_per_day_seconds"])
+        max_sessions = int(limits["max_sessions_per_day"])
+    except (KeyError, ValueError, TypeError, OverflowError):
+        raise ValueError("daily usage or limits invalid") from None
+    import math
+    if not all(math.isfinite(n) for n in (credits, seconds, max_credits, max_seconds)) or min(credits, seconds, sessions) < 0 or min(max_credits, max_seconds, max_sessions) <= 0:
+        raise ValueError("daily usage or limits out of range")
+    if credits >= max_credits:
+        return "credits"
+    if seconds >= max_seconds:
+        return "time"
+    if check_sessions and sessions >= max_sessions:
+        return "sessions"
+    return None
+
 def afk_stop(s):
     st, body = call(s, "POST", "/api/user/billingafk/stop", {"action": "stop"})
     return show("⏹  stop ", st, body)
@@ -397,14 +424,20 @@ def main():
         if info.get("is_enabled") is False:
             log("🚫 AFK 已停用（is_enabled=false），终止")
             return 4
-        if str(du.get("sessions_today", 0)) >= str(dl.get("max_sessions_per_day", 99)):
-            log("🚫 今日 session 已用尽，终止")
+        try:
+            limit = check_daily_limits(info)
+        except ValueError as exc:
+            log(f"❌ 日限额不可验证，停止挂机: {exc}")
             return 4
+        if limit:
+            log(f"ℹ️ 今日 {limit} 已达上限，不再挂机")
+            return 0 if servers_ok else 2
         st["daily_usage"] = du
         st["user_credits"] = info.get("user_credits")
         save_state(st)
     else:
-        log("⚠️ 读不到 status（可能鉴权失败），继续但不做限额保护")
+        log("❌ 读不到 AFK status，无法保护日限额；停止挂机")
+        return 4
 
     # 4) 开始 AFK
     if afk_start(s) not in (0, 200) and not DRY:
@@ -414,14 +447,33 @@ def main():
     # 5) 心跳循环
     n = 0
     afk_ok = True
-    deadline = time.time() + (0 if ONCE else MAX_MINUTES * 60)
+    total_awarded = 0.0
+    limit_reached = None
+    deadline = time.monotonic() + (0 if ONCE else MAX_MINUTES * 60)
     while True:
         n += 1
         code, body = afk_work(s)
         if not DRY:
             if code != 200 or not isinstance(body, dict) or body.get("success") is not True:
                 afk_ok = False
-                log("❌ work 未确认成功，本轮标记失败")
+                log("❌ work 未确认成功，停止本轮")
+                break
+            try:
+                total_awarded += float((body.get("data") or {}).get("credits_awarded") or 0)
+            except (TypeError, ValueError):
+                afk_ok = False
+                log("❌ 收益字段异常，停止本轮")
+                break
+            latest = afk_status(s)
+            try:
+                limit_reached = check_daily_limits(latest, check_sessions=False)
+            except ValueError as exc:
+                afk_ok = False
+                log(f"❌ 无法确认日限额，停止本轮: {exc}")
+                break
+            if limit_reached:
+                log(f"ℹ️ 达到每日 {limit_reached} 上限，停止本轮")
+                break
             st["last_work_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
             st["last_work_http"] = code
             st["work_count"] = st.get("work_count", 0) + 1
@@ -435,11 +487,14 @@ def main():
                 if not login(s, st):
                     return 3
                 afk_start(s)
-        if ONCE or time.time() + WORK_INTERVAL >= deadline:
+        if ONCE or time.monotonic() + WORK_INTERVAL >= deadline:
             break
         time.sleep(WORK_INTERVAL)
 
-    log(f"✅ 本轮挂机完成，work × {n}")
+    log(f"ℹ️ 本轮结束，work × {n}，站点返回收益合计 {total_awarded:g} credits")
+    if total_awarded <= 0 and not limit_reached and not DRY:
+        log("❌ 未确认任何挂机收益")
+        afk_ok = False
     if not servers_ok or not afk_ok:
         log("❌ 服务器续期/启动或挂机心跳存在未确认项，请查看日志")
         return 2
