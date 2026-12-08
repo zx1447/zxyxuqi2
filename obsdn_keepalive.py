@@ -36,8 +36,19 @@ def shot(page, name):
         log("截图失败:", e)
 
 
+def turnstile_token_len(page):
+    """Turnstile token 是否已落到隐藏 input（>0 即有 token）。"""
+    try:
+        return page.evaluate(
+            "()=>{const i=document.querySelector('input[name=\"cf-turnstile-response\"]');"
+            "return (i && i.value) ? i.value.length : 0}")
+    except Exception:
+        return 0
+
+
 def solve_turnstile(page, max_sec=45):
-    """点 Turnstile 复选框：优先坐标点击（widget 容器内左侧），frame 定位器兜底。"""
+    """点 Turnstile 复选框：优先坐标点击（widget 容器内左侧），frame 定位器兜底，
+    最后按截图实证坐标盲点（2026-12-08：Renewal 区复选框中心 ≈(1017,678)）。"""
     deadline = time.time() + max_sec
     clicked = False
     while time.time() < deadline and not clicked:
@@ -67,6 +78,12 @@ def solve_turnstile(page, max_sec=45):
         except Exception:
             pass
         time.sleep(4)
+    if not clicked:
+        # 容器/frame 都探测不到 → 截图坐标盲点（widget 渲染但 DOM 探测不到，balkanpro 同款）
+        for x, y in ((1017, 678), (1021, 680), (1013, 676), (1017, 678)):
+            page.mouse.click(x, y)
+            time.sleep(5)
+        log("已按截图坐标盲点 Turnstile (1017,678) 附近")
     return clicked
 
 
@@ -157,9 +174,41 @@ def _run(use_proxy):
             log("::notice::未发现续期入口（可能不在续期窗口）。截图留存，退出 0")
             return 0
 
+        # Renewal 区自带一个 Turnstile（2026-12-08 截图实证：widget 在页面右侧，
+        # 复选框中心 ≈(1017,678)）。必须先拿 token 再点 Renew，否则报
+        # "The CAPTCHA is required."（02:45 实测踩坑）
+        log("解 Renewal 表单的 Turnstile…")
+        solve_turnstile(page, 45)
+        if not turnstile_token_len(page):
+            log("容器点击后 token 未落地，按截图坐标补点…")
+            for x, y in ((1017, 678), (1021, 680), (1013, 676)):
+                page.mouse.click(x, y)
+                time.sleep(6)
+                if turnstile_token_len(page):
+                    break
+        log("Turnstile token:", "已拿到" if turnstile_token_len(page) else "未拿到")
+        shot(page, "ob_renew_captcha")
+
         log("点击 Renew…")
         target.click()
-        time.sleep(5)
+        time.sleep(6)
+
+        # token 没生效时的自动重试（再点一次 widget + 再提交一次）
+        body_mid = page.evaluate("()=>document.body.innerText")
+        if "CAPTCHA is required" in body_mid:
+            log("仍提示 CAPTCHA required，重试一轮（点 widget → Renew）…")
+            solve_turnstile(page, 30)
+            if not turnstile_token_len(page):
+                for x, y in ((1017, 678), (1021, 680)):
+                    page.mouse.click(x, y)
+                    time.sleep(6)
+            t2 = page.query_selector("button:has-text('Renew'), a:has-text('Renew')")
+            if t2:
+                try:
+                    t2.click(timeout=5000)
+                    time.sleep(6)
+                except Exception as e:
+                    log("重试点 Renew 异常:", str(e)[:80])
         shot(page, "ob_after_renew_click")
 
         # 可能有确认弹窗
