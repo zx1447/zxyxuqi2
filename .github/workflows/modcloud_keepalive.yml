@@ -1,0 +1,37 @@
+name: ModCloud Keepalive
+
+# modcloud（dash.modcloud.dev / api.modvc.org）免费套餐 24h 会话续期。
+# 纯 HTTP 协议流：auth/login → Firebase customToken → POST /renew-free。
+# 剩余 <2h 才解锁续期；早续返回 400 EARLY_RENEWAL_BLOCKED，属正常跳过（exit 0）。
+# 每 6h 跑一次：最坏情况剩余 2h 内必有一次运行落在窗口里，到期时间永远不会归零。
+
+on:
+  schedule:
+    - cron: '13 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: modcloud-keepalive
+  cancel-in-progress: false
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: modcloud
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 登录 + 续期
+        env:
+          MODCLOUD_EMAIL: ${{ secrets.MODCLOUD_EMAIL }}
+          MODCLOUD_PASSWORD: ${{ secrets.MODCLOUD_PASSWORD }}
+        run: python3 modcloud_keepalive.py
