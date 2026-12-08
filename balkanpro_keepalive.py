@@ -207,25 +207,44 @@ def discord_login(page):
         return False
 
 
-def login_if_needed(page):
-    if "/login" not in page.url:
-        return True
-    if discord_login(page):
-        log("Discord OAuth 登录成功")
-        return True
-    if not (EMAIL and PASSWORD):
-        log("::error::Discord 登录失败且未配置邮箱密码回退")
-        return False
-    log("Discord 失败，回退邮箱密码登录…")
-    page.fill('input[type="email"]', EMAIL)
-    page.fill('input[type="password"]', PASSWORD)
-    page.click('button:has-text("Sign In")')
+def email_login(page):
+    """邮箱密码登录（2026-12-08 实测：Discord token 注入路径不稳，邮箱优先）。
+    登录页可能有 CF 复核，登录后再验一次。"""
+    log("邮箱密码登录…")
+    if "balkanpro.rs" not in page.url or "/login" not in page.url:
+        # Discord 失败后页面可能停在 discord.com —— 先回登录页
+        page.goto(f"{BASE}/login", wait_until="domcontentloaded", timeout=60000)
+        solve_cf(page, 90)
+    page.fill('input[type="email"]', EMAIL, timeout=15000)
+    page.fill('input[type="password"]', PASSWORD, timeout=15000)
+    page.click('button:has-text("Sign In")', timeout=15000)
     try:
-        page.wait_for_url(lambda u: "/login" not in u, timeout=30000)
-        return True
+        page.wait_for_url(lambda u: "/login" not in u, timeout=45000)
+        time.sleep(3)
+        solve_cf(page, 30)
+        return "/login" not in page.url
     except Exception:
         shot(page, "bp_login_fail")
         return False
+
+
+def login_if_needed(page):
+    if "/login" not in page.url:
+        return True
+    if not (EMAIL and PASSWORD):
+        if discord_login(page):
+            log("Discord OAuth 登录成功")
+            return True
+        log("::error::未配置邮箱密码且 Discord 登录失败")
+        return False
+    if email_login(page):
+        log("邮箱密码登录成功")
+        return True
+    log("邮箱登录失败，回退 Discord OAuth…")
+    if discord_login(page):
+        log("Discord OAuth 登录成功")
+        return True
+    return False
 
 
 def run_flow(proxy_str, tag):
