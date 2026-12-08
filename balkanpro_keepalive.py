@@ -40,7 +40,7 @@ def shot(page, name):
         log("截图失败:", e)
 
 
-def solve_cf(page, max_sec=200):
+def solve_cf(page, max_sec=280):
     """等 CF interstitial 过去。
     旧形态：复选框内联主文档（input/role=checkbox）→ 直接点。
     新形态（2026-12-08 截图实证）：Turnstile 挂在 challenges.cloudflare.com 跨域
@@ -90,7 +90,19 @@ def solve_cf(page, max_sec=200):
         except Exception as e:
             if clicked == 0 and int(time.time()) % 30 == 0:
                 log("Turnstile 坐标点击异常:", str(e)[:90])
+        # 形态 3：widget 定位不到但截图证实位置固定（viewport 左上区块）→ 盲点
+        if box is None and clicked == 0 and int(time.time()) % 12 == 0:
+            try:
+                page.mouse.click(265, 336)
+                log("盲点 (265,336)（CF 有时渲染 widget 但选择器/iframe 探测不到）")
+            except Exception:
+                pass
         if clicked == 0 and time.time() - last_reload > 70:
+            try:
+                frames = [f.url[:70] for f in page.frames if f.url != page.url]
+                log("当前 frames:", frames[:5] if frames else "无")
+            except Exception:
+                pass
             log("70s 未点到任何验证控件，重载页面再试…")
             try:
                 page.reload(wait_until="domcontentloaded", timeout=45000)
