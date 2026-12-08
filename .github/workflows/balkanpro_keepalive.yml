@@ -71,3 +71,11 @@ jobs:
           BALKANPRO_PASSWORD: ${{ secrets.BALKANPRO_PASSWORD }}
           BALKANPRO_SERVICE_ID: '37'
         run: python3 balkanpro_keepalive.py
+
+      - name: 上传截图
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: balkanpro-shots
+          path: /tmp/*.png
+          if-no-files-found: ignore
