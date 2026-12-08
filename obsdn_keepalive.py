@@ -92,25 +92,43 @@ def main():
         except Exception as e:
             log("常规选择器失败，用 JS 提交:", e)
             page.evaluate("()=>{const f=document.querySelector('form[wire\\\\:submit]'); if(f) f.requestSubmit();}")
-        log("已提交登录，等待跳转…")
-        try:
-            page.wait_for_url(lambda u: "/login" not in u, timeout=45000)
-        except PWTimeout:
-            log("第一次未跳转，再等 Turnstile 并重提交一次…")
-            solve_turnstile(page, 20)
-            time.sleep(6)
-            page.evaluate("()=>{const f=document.querySelector('form[wire\\\\:submit]'); if(f) f.requestSubmit();}")
+        log("已提交登录，等待进入面板…")
+
+        def logged_in():
+            """Livewire 提交后 URL 可能停在 /login 一段时间才异步跳 /dashboard，
+            甚至直接原地换内容。轮询 URL + 页面特征（Hello,/My Servers）双保险。"""
             try:
-                page.wait_for_url(lambda u: "/login" not in u, timeout=30000)
-            except PWTimeout:
-                shot(page, "ob_login_fail")
-            log("::error::登录未跳转（Turnstile/凭据问题），当前:", page.url)
+                if "/login" not in page.url:
+                    return True
+                body = page.evaluate("()=>document.body.innerText")
+            except Exception:
+                return False
+            return ("Hello," in body) or ("My Servers" in body) or ("Personal Details" in body)
+
+        deadline = time.time() + 90
+        retried = False
+        ok = False
+        while time.time() < deadline:
+            if logged_in():
+                ok = True
+                break
+            if not retried and time.time() > deadline - 50:
+                log("疑似未提交成功：再解一次 Turnstile 并重提交…")
+                solve_turnstile(page, 20)
+                time.sleep(4)
+                page.evaluate("()=>{const f=document.querySelector('form[wire\\\\:submit]'); if(f) f.requestSubmit();}")
+                retried = True
+            time.sleep(4)
+        if not ok:
+            shot(page, "ob_login_fail")
+            log("::error::登录未成功（Turnstile/凭据问题），当前:", page.url)
             diag = page.evaluate("""()=>JSON.stringify({
               captchaInPage: !!document.querySelector('[name*=cf-turnstile],[data-sitekey]'),
               iframes: [...document.querySelectorAll('iframe')].map(f=>f.src.slice(0,60)),
               body: document.body.innerText.slice(0,300)})""")
             log("诊断:", diag)
             return 1
+        time.sleep(3)
         log("登录成功:", page.url)
 
         # 服务列表
