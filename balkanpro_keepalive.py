@@ -10,8 +10,8 @@
 登录策略：优先 Discord OAuth（BALKANPRO_DISCORD_TOKEN 注入 localStorage），
 失败回退邮箱密码。
 
-代理策略：WARP_OK=1 时先走 socks5://127.0.0.1:40001；**任何非"窗口外跳过"的
-失败都会自动用直连再跑一遍**（WARP 注册可能成功但代理隧道不通——2026-12-08 实测）。
+代理策略：HOME_PROXY（atushosting 订阅家宽，geoip=True 对齐地理指纹）→
+WARP(40001) → 直连，逐级降级；geoip 需 workflow 里装 camoufox[geoip]。
 """
 import json
 import os
@@ -43,11 +43,12 @@ def shot(page, name):
 def solve_cf(page, max_sec=280):
     """等 CF interstitial 过去。
     旧形态：复选框内联主文档（input/role=checkbox）→ 直接点。
-    新形态（2026-12-08 截图实证）：Turnstile 挂在 challenges.cloudflare.com 跨域
-    iframe 里，主文档定位不到 → 对 widget 的 bounding_box 坐标点左上角复选框位置
-    （obsdn 同款方案，实测有效）。"""
+    新形态（2026-12-08 截图实证）：Turnstile 整个 widget（含 "Verify you are
+    human" 文本）探测不到选择器/iframe src，但渲染位置固定 —— 1366x900 下
+    widget (235,305)-(534,367)，复选框中心 ≈(255,336) → 按固定几何节奏点击。"""
     deadline = time.time() + max_sec
     clicked = 0
+    last_click = 0.0
     last_reload = 0
     while time.time() < deadline:
         try:
@@ -62,6 +63,7 @@ def solve_cf(page, max_sec=280):
             if cb.count():
                 cb.click(timeout=5000)
                 clicked += 1
+                last_click = time.time()
                 log(f"已点 CF 复选框（第 {clicked} 次，主文档）")
                 time.sleep(6)
                 continue
@@ -86,17 +88,37 @@ def solve_cf(page, max_sec=280):
                 y = box["y"] + box["height"] / 2
                 page.mouse.click(x, y)
                 clicked += 1
+                last_click = time.time()
                 log(f"已坐标点击 Turnstile @({x:.0f},{y:.0f})（第 {clicked} 次）")
         except Exception as e:
             if clicked == 0 and int(time.time()) % 30 == 0:
                 log("Turnstile 坐标点击异常:", str(e)[:90])
-        # 形态 3：widget 定位不到但截图证实位置固定（viewport 左上区块）→ 盲点
-        if box is None and clicked == 0 and int(time.time()) % 12 == 0:
+        # 形态 2b：主文档有 "Verify you are human" 文本 → 复选框在其左侧 ~25px
+        if box is None:
             try:
-                page.mouse.click(265, 336)
-                log("盲点 (265,336)（CF 有时渲染 widget 但选择器/iframe 探测不到）")
+                t = page.locator('text=Verify you are human').first
+                if t.count():
+                    tb = t.bounding_box()
+                    if tb:
+                        x, y = tb["x"] - 25, tb["y"] + tb["height"] / 2
+                        page.mouse.click(x, y)
+                        clicked += 1
+                        last_click = time.time()
+                        log(f"已按文本定位点击 @({x:.0f},{y:.0f})（第 {clicked} 次）")
+                        time.sleep(6)
+                        continue
             except Exception:
                 pass
+        # 形态 3：全探测不到 → 按截图实证坐标稳定盲点（9 秒一次，三点轮换抗微小位移）
+        if box is None and time.time() - last_click > 9:
+            x, y = ((255, 336), (259, 338), (252, 335))[clicked % 3]
+            try:
+                page.mouse.click(x, y)
+                clicked += 1
+                last_click = time.time()
+                log(f"盲点 ({x},{y})（第 {clicked} 次；widget 渲染但 DOM 探测不到）")
+            except Exception as e:
+                log("盲点异常:", str(e)[:80])
         if clicked == 0 and time.time() - last_reload > 70:
             try:
                 frames = [f.url[:70] for f in page.frames if f.url != page.url]
@@ -211,7 +233,10 @@ def run_flow(proxy_str, tag):
     proxy = {"server": proxy_str} if proxy_str else None
     log(f"=== {tag} 模式 ===")
     try:
-        with Camoufox(headless=True, humanize=True, proxy=proxy) as browser:
+        # geoip=True：按代理出口 IP 对齐时区/经纬度/locale（LeakWarning 建议；
+        # 2026-12-08 家宽出口 DE 但指纹 en-US/UTC 时 CF 一直循环不过）
+        with Camoufox(headless=True, humanize=True, proxy=proxy,
+                      geoip=bool(proxy)) as browser:
             ctx = browser.new_context(viewport={"width": 1366, "height": 900}, locale="en-US")
             page = ctx.new_page()
             log("打开", MANAGE_URL)
