@@ -35,9 +35,10 @@ jobs:
         run: |
           python -m pip install --quiet playwright==1.58.0
           python -m playwright install --with-deps chromium
+          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb
 
       - name: 登录 + 续期
         env:
           OBSDN_EMAIL: ${{ secrets.OBSDN_EMAIL }}
           OBSDN_PASSWORD: ${{ secrets.OBSDN_PASSWORD }}
-        run: python3 obsdn_keepalive.py
+        run: xvfb-run -a python3 obsdn_keepalive.py
