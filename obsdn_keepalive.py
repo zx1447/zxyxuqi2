@@ -16,7 +16,7 @@ import re
 import sys
 import time
 
-from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout
+from camoufox.sync_api import Camoufox
 
 BASE = "https://obsdnhost.com"
 EMAIL = os.environ.get("OBSDN_EMAIL", "")
@@ -67,14 +67,7 @@ def main():
     if not (EMAIL and PASSWORD):
         log("::error::缺少 OBSDN_EMAIL/OBSDN_PASSWORD")
         return 1
-    with sync_playwright() as pw:
-        try:
-            browser = pw.chromium.launch(channel="chrome", headless=False, args=[
-                "--disable-blink-features=AutomationControlled", "--no-first-run"])
-            log("用系统 Chrome")
-        except Exception:
-            browser = pw.chromium.launch(headless=False, args=[
-                "--disable-blink-features=AutomationControlled", "--no-first-run"])
+    with Camoufox(headless=True, humanize=True) as browser:
         ctx = browser.new_context(viewport={"width": 1366, "height": 900}, locale="en-US")
         page = ctx.new_page()
 
