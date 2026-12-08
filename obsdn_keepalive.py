@@ -70,11 +70,13 @@ def solve_turnstile(page, max_sec=45):
     return clicked
 
 
-def main():
+def _run(use_proxy):
     if not (EMAIL and PASSWORD):
         log("::error::缺少 OBSDN_EMAIL/OBSDN_PASSWORD")
         return 1
-    with Camoufox(headless=True, humanize=True, proxy={'server': 'socks5://127.0.0.1:40001'}) as browser:
+    proxy = {'server': 'socks5://127.0.0.1:40001'} if use_proxy else None
+    log("代理模式:", "WARP socks5" if use_proxy else "直连")
+    with Camoufox(headless=True, humanize=True, proxy=proxy) as browser:
         ctx = browser.new_context(viewport={"width": 1366, "height": 900}, locale="en-US")
         page = ctx.new_page()
 
@@ -178,4 +180,13 @@ def main():
 
 
 if __name__ == "__main__":
+    def main():
+        use_proxy = os.environ.get("WARP_OK", "") == "1"
+        code = _run(use_proxy)
+        if code == 0:
+            return 0
+        if use_proxy:
+            log(f"⚠️ WARP 模式未成功（exit={code}），自动改直连重试一遍…")
+            return _run(False)
+        return code
     sys.exit(main())
