@@ -99,8 +99,11 @@ def main():
             except PWTimeout:
                 shot(page, "ob_login_fail")
             log("::error::登录未跳转（Turnstile/凭据问题），当前:", page.url)
-            body = page.evaluate("()=>document.body.innerText.slice(0,400)")
-            log("页面文本:", body.replace("\n", " ")[:300])
+            diag = page.evaluate("""()=>JSON.stringify({
+              captchaInPage: !!document.querySelector('[name*=cf-turnstile],[data-sitekey]'),
+              iframes: [...document.querySelectorAll('iframe')].map(f=>f.src.slice(0,60)),
+              body: document.body.innerText.slice(0,300)})""")
+            log("诊断:", diag)
             return 1
         log("登录成功:", page.url)
 
