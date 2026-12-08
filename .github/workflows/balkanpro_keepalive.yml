@@ -51,19 +51,26 @@ jobs:
           done
           warp-cli --accept-tos registration delete || true
           reg_ok=0
-          for i in 1 2 3 4 5; do
-            if warp-cli --accept-tos registration new; then reg_ok=1; break; fi
-            echo "registration new 第 $i 次失败，5 秒后重试"
-            sleep 5
+          for round in 1 2 3; do
+            for i in 1 2 3 4 5; do
+              if warp-cli --accept-tos registration new; then reg_ok=1; break; fi
+              echo "registration new 第 $round 轮第 $i 次失败，10 秒后重试"
+              sleep 10
+            done
+            [ "$reg_ok" = "1" ] && break
+            echo "第 $round 轮全部失败，60 秒后进入下一轮（CF 对 runner IP 限流是概率性的）"
+            sleep 60
           done
           if [ "$reg_ok" != "1" ]; then
-            echo "::error::WARP 注册连续 5 次失败（多为 Cloudflare 对 runner IP 限流）"
-            exit 1
+            echo "::warning::WARP 注册失败（CF 对 runner IP 限流），改直连模式继续"
+            echo "WARP_OK=0" >> "$GITHUB_ENV"
+            exit 0
           fi
           warp-cli --accept-tos mode proxy
           warp-cli --accept-tos proxy port 40001
           warp-cli --accept-tos connect
           sleep 4
+          echo "WARP_OK=1" >> "$GITHUB_ENV"
           echo "=== WARP SOCKS5 PROXY CHECK ==="
           curl -fsS -x socks5h://127.0.0.1:40001 https://www.cloudflare.com/cdn-cgi/trace | grep -E '^(ip|loc|warp)=' || true
 
@@ -71,6 +78,7 @@ jobs:
         env:
           BALKANPRO_EMAIL: ${{ secrets.BALKANPRO_EMAIL }}
           BALKANPRO_PASSWORD: ${{ secrets.BALKANPRO_PASSWORD }}
+          BALKANPRO_DISCORD_TOKEN: ${{ secrets.BALKANPRO_DISCORD_TOKEN }}
           BALKANPRO_SERVICE_ID: '37'
         run: python3 balkanpro_keepalive.py
 

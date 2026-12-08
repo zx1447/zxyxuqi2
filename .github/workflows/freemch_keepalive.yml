@@ -1,0 +1,36 @@
+name: FreeMCHost Keepalive
+
+# freeminecrafthost.net 免费服（Nice World）每 3 天续期。纯 HTTP：
+# Nette 登录 + RoyalShield PoW（SHA-256 前导零 14 位）+ 英文算术题，全部脚本内解。
+# 续期 = POST /panel/server/{uuid}/billing (_do=renewFreeForm-submit)，窗口未开自动跳过。
+
+on:
+  schedule:
+    - cron: '40 5,17 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: freemch-keepalive
+  cancel-in-progress: false
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fmhost
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 登录 + 续期
+        env:
+          FMH_EMAIL: ${{ secrets.FMH_EMAIL }}
+          FMH_PASSWORD: ${{ secrets.FMH_PASSWORD }}
+        run: python3 fmh_keepalive.py
