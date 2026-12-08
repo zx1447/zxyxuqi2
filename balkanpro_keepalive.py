@@ -38,32 +38,23 @@ def shot(page, name):
 
 
 def solve_cf(page, max_sec=180):
-    """等 Cloudflare 挑战过去；出现复选框就点。"""
+    """等 CF interstitial 过去；复选框内联在主文档（截图实证），直接点。"""
     deadline = time.time() + max_sec
-    seen = set()
+    clicked = 0
     while time.time() < deadline:
         title = page.title()
         if "just a moment" not in title.lower():
             return True
         try:
-            cfs = [f for f in page.frames if "challenges.cloudflare.com" in (f.url or "")]
-            if int(time.time()) % 20 == 0:
-                log("CF 诊断: frames=", len(page.frames), "cf_iframes=", len(cfs), "url=", page.url[:60])
-            for f in cfs:
-                    try:
-                        cb = f.locator('[role="checkbox"], input[type="checkbox"]').first
-                        n = cb.count()
-                        if n and (f.url not in seen):
-                            seen.add(f.url)
-                            log("发现挑战复选框, 尝试点击…")
-                        if n:
-                            cb.click(timeout=4000)
-                            log("已点 CF 复选框")
-                    except Exception as e:
-                        pass
-        except Exception:
-            pass
-        time.sleep(4)
+            cb = page.locator('input[type="checkbox"], [role="checkbox"]').first
+            if cb.count():
+                cb.click(timeout=5000)
+                clicked += 1
+                log(f"已点 CF 复选框（第 {clicked} 次）")
+        except Exception as e:
+            if clicked == 0 and int(time.time()) % 30 == 0:
+                log("CF 等待中，点击异常:", str(e)[:90])
+        time.sleep(5)
     return "just a moment" not in page.title().lower()
 
 
