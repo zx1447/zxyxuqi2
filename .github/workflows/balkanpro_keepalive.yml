@@ -1,0 +1,44 @@
+name: BalkanPro Keepalive
+
+# balkanpro.rs Discord Free 服务（service 37）。脚本在 balkanpro 分支。
+# 规则（实测）：到期前 24h 内才可续：POST /services/37/renew；太早返回
+# 422 free_renew_too_early（unlock_at=到期前24h）。解锁点每天 ~10:48Z，
+# 所以 cron 10:55Z 每天跑：窗口内 1 天成功续期（+4天），其余 3 天正常跳过。
+# 全站 Cloudflare 盾 → Playwright 真浏览器（先过 CF，再必要时登录，然后页面内 fetch 续期）。
+
+on:
+  schedule:
+    - cron: '55 10 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: balkanpro-keepalive
+  cancel-in-progress: false
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: balkanpro
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 安装 Playwright + Chromium
+        run: |
+          python -m pip install --quiet playwright==1.58.0
+          python -m playwright install --with-deps chromium
+
+      - name: 过 CF + 登录 + 续期
+        env:
+          BALKANPRO_EMAIL: ${{ secrets.BALKANPRO_EMAIL }}
+          BALKANPRO_PASSWORD: ${{ secrets.BALKANPRO_PASSWORD }}
+          BALKANPRO_SERVICE_ID: '37'
+        run: python3 balkanpro_keepalive.py
