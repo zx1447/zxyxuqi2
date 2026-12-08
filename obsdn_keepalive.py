@@ -17,6 +17,7 @@ import sys
 import time
 
 from camoufox.sync_api import Camoufox
+from playwright.sync_api import TimeoutError as PWTimeout
 
 BASE = "https://obsdnhost.com"
 EMAIL = os.environ.get("OBSDN_EMAIL", "")
