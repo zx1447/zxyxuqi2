@@ -36,9 +36,10 @@ def shot(page, name):
         log("截图失败:", e)
 
 
-def solve_cf(page, max_sec=60):
+def solve_cf(page, max_sec=120):
     """等 Cloudflare 挑战过去；出现复选框就点。"""
     deadline = time.time() + max_sec
+    seen = set()
     while time.time() < deadline:
         title = page.title()
         if "just a moment" not in title.lower():
@@ -48,10 +49,14 @@ def solve_cf(page, max_sec=60):
                 if "challenges.cloudflare.com" in (f.url or ""):
                     try:
                         cb = f.locator('[role="checkbox"], input[type="checkbox"]').first
-                        if cb.count() and cb.is_visible():
-                            cb.click(timeout=3000)
+                        n = cb.count()
+                        if n and (f.url not in seen):
+                            seen.add(f.url)
+                            log("发现挑战复选框, 尝试点击…")
+                        if n:
+                            cb.click(timeout=4000)
                             log("已点 CF 复选框")
-                    except Exception:
+                    except Exception as e:
                         pass
         except Exception:
             pass
@@ -79,8 +84,14 @@ def main():
         log("::error::缺少 BALKANPRO_EMAIL/BALKANPRO_PASSWORD")
         return 1
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(headless=False, args=[
-            "--disable-blink-features=AutomationControlled", "--no-first-run"])
+        try:
+            browser = pw.chromium.launch(channel="chrome", headless=False, args=[
+                "--disable-blink-features=AutomationControlled", "--no-first-run"])
+            log("用系统 Chrome")
+        except Exception as e:
+            log("系统 Chrome 不可用，回退 Playwright Chromium:", e)
+            browser = pw.chromium.launch(headless=False, args=[
+                "--disable-blink-features=AutomationControlled", "--no-first-run"])
         ctx = browser.new_context(viewport={"width": 1366, "height": 900}, locale="en-US")
         page = ctx.new_page()
         log("打开", MANAGE_URL)
