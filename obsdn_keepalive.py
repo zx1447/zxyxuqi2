@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""ObsdnHost (obsdnhost.com, Paymenter 面板) 免费服务保活。
+
+机制（2026-12 实测）：
+  - 登录 = Laravel Livewire v4 组件 auth.login（协议已用 HTTP 打通验证），
+    但 captcha 属性必须填真实 Cloudflare Turnstile token → 必须真浏览器登录
+  - 登录后进 /services，找 Renew 入口续期（Paymenter：续期生成发票，免费套餐 0 元自动支付）
+  - obsdn 无 Cloudflare 边缘盾，但登录页在旧 Chromium 上会把渲染器卡死；
+    Actions 用最新版 Playwright Chromium，风险更低
+
+本脚本防御性较强：每步截图，找不到 Renew 时把可见按钮全部打出来方便排查。
+"""
+import json
+import os
+import re
+import sys
+import time
+
+from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout
+
+BASE = "https://obsdnhost.com"
+EMAIL = os.environ.get("OBSDN_EMAIL", "")
+PASSWORD = os.environ.get("OBSDN_PASSWORD", "")
+
+
+def log(*a):
+    print(*a, flush=True)
+
+
+def shot(page, name):
+    try:
+        page.screenshot(path=f"/tmp/{name}.png")
+        log(f"截图: /tmp/{name}.png")
+    except Exception as e:
+        log("截图失败:", e)
+
+
+def solve_turnstile(page, max_sec=40):
+    """等 Turnstile 出 token；交互式组件就点复选框。"""
+    deadline = time.time() + max_sec
+    clicked = False
+    while time.time() < deadline:
+        try:
+            # 站点回调会把 token 塞进隐藏域；检测任意 turnstile 响应域有值
+            has_token = page.evaluate(
+                """()=>{for(const f of document.querySelectorAll('iframe')){}
+                return !!document.querySelector('[name^=cf-turnstile]') }""")
+            if has_token:
+                pass  # 结构不确定，靠页面 submit 后的报错兜底
+            for f in page.frames:
+                if "challenges.cloudflare.com" in (f.url or "") and not clicked:
+                    try:
+                        cb = f.locator('[role="checkbox"], input[type="checkbox"]').first
+                        if cb.count() and cb.is_visible():
+                            cb.click(timeout=3000)
+                            clicked = True
+                            log("已点 Turnstile 复选框")
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+        time.sleep(4)
+    return clicked
+
+
+def main():
+    if not (EMAIL and PASSWORD):
+        log("::error::缺少 OBSDN_EMAIL/OBSDN_PASSWORD")
+        return 1
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True, args=[
+            "--disable-blink-features=AutomationControlled", "--no-first-run"])
+        ctx = browser.new_context(viewport={"width": 1366, "height": 900}, locale="en-US")
+        page = ctx.new_page()
+
+        log("打开登录页")
+        page.goto(f"{BASE}/login", wait_until="domcontentloaded", timeout=60000)
+        time.sleep(6)
+        solve_turnstile(page)
+
+        # 填表提交（Livewire：触发 input 事件让 wire:model 生效）
+        try:
+            page.fill('input[type="email"]', EMAIL)
+            page.fill('input[type="password"]', PASSWORD)
+            page.keyboard.press("Tab")
+            page.click('form#wire\\:submit button[type=submit], form button[type=submit]:not([disabled])', timeout=10000)
+        except Exception as e:
+            log("常规选择器失败，用 JS 提交:", e)
+            page.evaluate("()=>{const f=document.querySelector('form[wire\\\\:submit]'); if(f) f.requestSubmit();}")
+        log("已提交登录，等待跳转…")
+        try:
+            page.wait_for_url(lambda u: "/login" not in u, timeout=45000)
+        except PWTimeout:
+            shot(page, "ob_login_fail")
+            log("::error::登录未跳转（Turnstile/凭据问题），当前:", page.url)
+            body = page.evaluate("()=>document.body.innerText.slice(0,400)")
+            log("页面文本:", body.replace("\n", " ")[:300])
+            return 1
+        log("登录成功:", page.url)
+
+        # 服务列表
+        page.goto(f"{BASE}/services", wait_until="domcontentloaded", timeout=60000)
+        time.sleep(6)
+        body = page.evaluate("()=>document.body.innerText")
+        shot(page, "ob_services")
+        log("服务页文本（前 600）:", body.replace("\n", " ")[:600])
+
+        # 找 Renew 入口（按钮/链接，大小写不敏感）
+        target = page.query_selector("button:has-text('Renew'), a:has-text('Renew'), "
+                                     "button:has-text('renew'), a:has-text('renew')")
+        if not target:
+            btns = page.evaluate(
+                "()=>[...document.querySelectorAll('button,a')].map(e=>e.innerText.trim()).filter(t=>t&&t.length<30)")
+            log("页面上没有 Renew 按钮。全部可点元素:", json.dumps(btns[:40], ensure_ascii=False))
+            log("::notice::未发现续期入口（可能不在续期窗口）。截图留存，退出 0")
+            return 0
+
+        log("点击 Renew…")
+        target.click()
+        time.sleep(5)
+        shot(page, "ob_after_renew_click")
+
+        # 可能有确认弹窗
+        confirm = page.query_selector("button:has-text('Confirm'), button:has-text('Pay'), "
+                                      "button:has-text('Renew'), button:has-text('Yes')")
+        if confirm and confirm.is_visible():
+            log("确认弹窗，点确认…")
+            confirm.click()
+            time.sleep(6)
+
+        body2 = page.evaluate("()=>document.body.innerText")
+        shot(page, "ob_final")
+        ok = re.search(r"(success|renewed|paid|invoice.*created|extend)", body2, re.I)
+        log("::notice::续期流程执行完毕，结果提示匹配:", bool(ok))
+        if not ok:
+            log("最终页面文本（前 500）:", body2.replace("\n", " ")[:500])
+        return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
