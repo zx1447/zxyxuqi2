@@ -15,7 +15,7 @@ import os
 import sys
 import time
 
-from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout
+from camoufox.sync_api import Camoufox
 
 BASE = "https://balkanpro.rs"
 SERVICE_ID = os.environ.get("BALKANPRO_SERVICE_ID", "37")
@@ -83,15 +83,7 @@ def main():
     if not (EMAIL and PASSWORD):
         log("::error::缺少 BALKANPRO_EMAIL/BALKANPRO_PASSWORD")
         return 1
-    with sync_playwright() as pw:
-        try:
-            browser = pw.chromium.launch(channel="chrome", headless=False, args=[
-                "--disable-blink-features=AutomationControlled", "--no-first-run"])
-            log("用系统 Chrome")
-        except Exception as e:
-            log("系统 Chrome 不可用，回退 Playwright Chromium:", e)
-            browser = pw.chromium.launch(headless=False, args=[
-                "--disable-blink-features=AutomationControlled", "--no-first-run"])
+    with Camoufox(headless=True, humanize=True) as browser:
         ctx = browser.new_context(viewport={"width": 1366, "height": 900}, locale="en-US")
         page = ctx.new_page()
         log("打开", MANAGE_URL)
