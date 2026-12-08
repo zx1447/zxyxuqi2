@@ -1,0 +1,28 @@
+name: VolyxHost ShortLinks
+on:
+  schedule:
+    - cron: '19,49 * * * *'
+  workflow_dispatch:
+concurrency:
+  group: volyxhost-shortlinks
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  shortlinks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: volyxhost
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Safety tests
+        run: python -m unittest -v test_shortlinks.py
+      - name: Claim one eligible internal ShortLink
+        env:
+          VOLYX_EMAIL: ${{ secrets.VOLYX_EMAIL }}
+          VOLYX_PASSWORD: ${{ secrets.VOLYX_PASSWORD }}
+        run: python -u shortlinks.py
