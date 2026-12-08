@@ -5,6 +5,10 @@ name: BalkanPro Keepalive
 # 422 free_renew_too_early（unlock_at=到期前24h）。解锁点每天 ~10:48Z，
 # 所以 cron 10:55Z 每天跑：窗口内 1 天成功续期（+4天），其余 3 天正常跳过。
 # 全站 Cloudflare 盾 → Playwright 真浏览器（先过 CF，再必要时登录，然后页面内 fetch 续期）。
+#
+# 出口优先级（2026-12-08 用户指定）：atushosting 家宽订阅（BALKANPRO_SUBSCRIPTION_URL）
+# → 旧家宽来源（BLINKY_VLESS_URL / BLINKY_SUBSCRIPTION_URL / AFK_SUBSCRIPTION_URL）
+# → WARP → 直连。PROXY_PICK 留空 = 取第一条可用订阅的第一个节点（用户指定用这条订阅）。
 
 on:
   schedule:
@@ -38,14 +42,15 @@ jobs:
           python -m pip install --quiet 'camoufox'
           python -m camoufox fetch
 
-      - name: 波兰家宽 xray 代理（用户指定，优先于 WARP）
+      - name: 家宽 xray 代理（atushosting 订阅优先）
         env:
+          BALKANPRO_SUBSCRIPTION_URL: ${{ secrets.BALKANPRO_SUBSCRIPTION_URL }}
           BLINKY_VLESS_URL: ${{ secrets.BLINKY_VLESS_URL }}
           BLINKY_SUBSCRIPTION_URL: ${{ secrets.BLINKY_SUBSCRIPTION_URL }}
           AFK_SUBSCRIPTION_URL: ${{ secrets.AFK_SUBSCRIPTION_URL }}
         run: |
-          export PROXY_SOURCES="$BLINKY_VLESS_URL,$BLINKY_SUBSCRIPTION_URL,$AFK_SUBSCRIPTION_URL"
-          export PROXY_PICK='PL|Poland|波兰|Warsaw'
+          export PROXY_SOURCES="$BALKANPRO_SUBSCRIPTION_URL,$BLINKY_VLESS_URL,$BLINKY_SUBSCRIPTION_URL,$AFK_SUBSCRIPTION_URL"
+          export PROXY_PICK=''
           export PROXY_PORT=17890
           export PROXY_OUT=/tmp/home-proxy.json
           if ! python3 proxy_builder.py; then
@@ -65,6 +70,8 @@ jobs:
           done
           if [ "$ok" = "1" ]; then
             echo "HOME_PROXY=socks5://127.0.0.1:17891" >> "$GITHUB_ENV"
+            echo "=== 家宽出口 IP ==="
+            curl -fsS --max-time 10 -x http://127.0.0.1:17890 https://www.cloudflare.com/cdn-cgi/trace | grep -E '^(ip|loc|warp)=' || true
             echo "家宽代理连通 ✓"
           else
             echo "::warning::家宽代理未连通，降级 WARP/直连"
