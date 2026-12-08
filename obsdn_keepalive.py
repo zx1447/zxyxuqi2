@@ -67,7 +67,7 @@ def main():
     if not (EMAIL and PASSWORD):
         log("::error::缺少 OBSDN_EMAIL/OBSDN_PASSWORD")
         return 1
-    with Camoufox(headless=True, humanize=True) as browser:
+    with Camoufox(headless=True, humanize=True, proxy={'server': 'socks5://127.0.0.1:40001'}) as browser:
         ctx = browser.new_context(viewport={"width": 1366, "height": 900}, locale="en-US")
         page = ctx.new_page()
 
