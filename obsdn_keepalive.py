@@ -68,7 +68,7 @@ def main():
         log("::error::缺少 OBSDN_EMAIL/OBSDN_PASSWORD")
         return 1
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(headless=True, args=[
+        browser = pw.chromium.launch(headless=False, args=[
             "--disable-blink-features=AutomationControlled", "--no-first-run"])
         ctx = browser.new_context(viewport={"width": 1366, "height": 900}, locale="en-US")
         page = ctx.new_page()
@@ -83,7 +83,7 @@ def main():
             page.fill('input[type="email"]', EMAIL)
             page.fill('input[type="password"]', PASSWORD)
             page.keyboard.press("Tab")
-            page.click('form#wire\\:submit button[type=submit], form button[type=submit]:not([disabled])', timeout=10000)
+            page.click('form button[type=submit]:not([disabled])', timeout=10000)
         except Exception as e:
             log("常规选择器失败，用 JS 提交:", e)
             page.evaluate("()=>{const f=document.querySelector('form[wire\\\\:submit]'); if(f) f.requestSubmit();}")
@@ -91,7 +91,14 @@ def main():
         try:
             page.wait_for_url(lambda u: "/login" not in u, timeout=45000)
         except PWTimeout:
-            shot(page, "ob_login_fail")
+            log("第一次未跳转，再等 Turnstile 并重提交一次…")
+            solve_turnstile(page, 20)
+            time.sleep(6)
+            page.evaluate("()=>{const f=document.querySelector('form[wire\\\\:submit]'); if(f) f.requestSubmit();}")
+            try:
+                page.wait_for_url(lambda u: "/login" not in u, timeout=30000)
+            except PWTimeout:
+                shot(page, "ob_login_fail")
             log("::error::登录未跳转（Turnstile/凭据问题），当前:", page.url)
             body = page.evaluate("()=>document.body.innerText.slice(0,400)")
             log("页面文本:", body.replace("\n", " ")[:300])
