@@ -36,7 +36,7 @@ def shot(page, name):
         log("截图失败:", e)
 
 
-def solve_cf(page, max_sec=45):
+def solve_cf(page, max_sec=60):
     """等 Cloudflare 挑战过去；出现复选框就点。"""
     deadline = time.time() + max_sec
     while time.time() < deadline:
@@ -79,7 +79,7 @@ def main():
         log("::error::缺少 BALKANPRO_EMAIL/BALKANPRO_PASSWORD")
         return 1
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(headless=True, args=[
+        browser = pw.chromium.launch(headless=False, args=[
             "--disable-blink-features=AutomationControlled", "--no-first-run"])
         ctx = browser.new_context(viewport={"width": 1366, "height": 900}, locale="en-US")
         page = ctx.new_page()
