@@ -36,18 +36,23 @@ def shot(page, name):
         log("截图失败:", e)
 
 
-def solve_turnstile(page, max_sec=40):
-    """等 Turnstile 出 token；交互式组件就点复选框。"""
+def solve_turnstile(page, max_sec=45):
+    """点 Turnstile 复选框：优先坐标点击（widget 容器内左侧），frame 定位器兜底。"""
     deadline = time.time() + max_sec
     clicked = False
-    while time.time() < deadline:
+    while time.time() < deadline and not clicked:
         try:
-            # 站点回调会把 token 塞进隐藏域；检测任意 turnstile 响应域有值
-            has_token = page.evaluate(
-                """()=>{for(const f of document.querySelectorAll('iframe')){}
-                return !!document.querySelector('[name^=cf-turnstile]') }""")
-            if has_token:
-                pass  # 结构不确定，靠页面 submit 后的报错兜底
+            box = page.locator('#cf-turnstile-login, [class*="turnstile"], [data-sitekey]').first.bounding_box()
+            if box and box.get("height", 0) > 20:
+                x = box["x"] + 30
+                y = box["y"] + box["height"] / 2
+                page.mouse.click(x, y)
+                clicked = True
+                log(f"已坐标点击 Turnstile 复选框 @({x:.0f},{y:.0f})")
+                break
+        except Exception as e:
+            log("坐标点击尝试异常:", str(e)[:80])
+        try:
             for f in page.frames:
                 if "challenges.cloudflare.com" in (f.url or "") and not clicked:
                     try:
@@ -55,7 +60,8 @@ def solve_turnstile(page, max_sec=40):
                         if cb.count() and cb.is_visible():
                             cb.click(timeout=3000)
                             clicked = True
-                            log("已点 Turnstile 复选框")
+                            log("已点 Turnstile 复选框（frame 内）")
+                            break
                     except Exception:
                         pass
         except Exception:
