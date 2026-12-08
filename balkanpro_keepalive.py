@@ -37,7 +37,7 @@ def shot(page, name):
         log("截图失败:", e)
 
 
-def solve_cf(page, max_sec=120):
+def solve_cf(page, max_sec=180):
     """等 Cloudflare 挑战过去；出现复选框就点。"""
     deadline = time.time() + max_sec
     seen = set()
@@ -46,8 +46,10 @@ def solve_cf(page, max_sec=120):
         if "just a moment" not in title.lower():
             return True
         try:
-            for f in page.frames:
-                if "challenges.cloudflare.com" in (f.url or ""):
+            cfs = [f for f in page.frames if "challenges.cloudflare.com" in (f.url or "")]
+            if int(time.time()) % 20 == 0:
+                log("CF 诊断: frames=", len(page.frames), "cf_iframes=", len(cfs), "url=", page.url[:60])
+            for f in cfs:
                     try:
                         cb = f.locator('[role="checkbox"], input[type="checkbox"]').first
                         n = cb.count()
