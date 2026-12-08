@@ -33,13 +33,12 @@ jobs:
 
       - name: 安装 Playwright + Chromium
         run: |
-          python -m pip install --quiet playwright==1.58.0
-          python -m playwright install --with-deps chromium
-          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb
+          python -m pip install --quiet 'camoufox[geoip]'
+          python -m camoufox fetch
 
       - name: 过 CF + 登录 + 续期
         env:
           BALKANPRO_EMAIL: ${{ secrets.BALKANPRO_EMAIL }}
           BALKANPRO_PASSWORD: ${{ secrets.BALKANPRO_PASSWORD }}
           BALKANPRO_SERVICE_ID: '37'
-        run: xvfb-run -a python3 balkanpro_keepalive.py
+        run: python3 balkanpro_keepalive.py
