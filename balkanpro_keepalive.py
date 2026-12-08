@@ -41,7 +41,11 @@ def shot(page, name):
 
 
 def solve_cf(page, max_sec=200):
-    """等 CF interstitial 过去；复选框内联在主文档，直接点；卡住超 70s 重载一次。"""
+    """等 CF interstitial 过去。
+    旧形态：复选框内联主文档（input/role=checkbox）→ 直接点。
+    新形态（2026-12-08 截图实证）：Turnstile 挂在 challenges.cloudflare.com 跨域
+    iframe 里，主文档定位不到 → 对 widget 的 bounding_box 坐标点左上角复选框位置
+    （obsdn 同款方案，实测有效）。"""
     deadline = time.time() + max_sec
     clicked = 0
     last_reload = 0
@@ -52,24 +56,49 @@ def solve_cf(page, max_sec=200):
             title = ""
         if title and "just a moment" not in title.lower():
             return True
+        # 形态 1：主文档复选框
         try:
             cb = page.locator('input[type="checkbox"], [role="checkbox"]').first
             if cb.count():
                 cb.click(timeout=5000)
                 clicked += 1
-                log(f"已点 CF 复选框（第 {clicked} 次）")
+                log(f"已点 CF 复选框（第 {clicked} 次，主文档）")
+                time.sleep(6)
+                continue
+        except Exception:
+            pass
+        # 形态 2：跨域 iframe → 坐标点击
+        try:
+            box = None
+            for sel in ('iframe[src*="challenges.cloudflare.com"]',
+                        '[class*="turnstile"]', '[data-sitekey]'):
+                loc = page.locator(sel).first
+                try:
+                    if loc.count():
+                        b = loc.bounding_box()
+                        if b and b.get("height", 0) > 20 and b.get("width", 0) > 60:
+                            box = b
+                            break
+                except Exception:
+                    continue
+            if box:
+                x = box["x"] + 30
+                y = box["y"] + box["height"] / 2
+                page.mouse.click(x, y)
+                clicked += 1
+                log(f"已坐标点击 Turnstile @({x:.0f},{y:.0f})（第 {clicked} 次）")
         except Exception as e:
             if clicked == 0 and int(time.time()) % 30 == 0:
-                log("CF 等待中，点击异常:", str(e)[:90])
-        if time.time() - last_reload > 70 and clicked == 0:
-            log("70s 未点击到复选框，重载页面再试…")
+                log("Turnstile 坐标点击异常:", str(e)[:90])
+        if clicked == 0 and time.time() - last_reload > 70:
+            log("70s 未点到任何验证控件，重载页面再试…")
             try:
                 page.reload(wait_until="domcontentloaded", timeout=45000)
             except Exception as e:
                 log("重载失败（疑似代理不通）:", str(e)[:90])
                 return False
             last_reload = time.time()
-        time.sleep(5)
+        time.sleep(6)
     try:
         return "just a moment" not in page.title().lower()
     except Exception:
