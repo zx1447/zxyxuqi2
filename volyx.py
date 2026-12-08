@@ -62,8 +62,8 @@ class Client:
 
 
 def run(ticks):
-    if not 0 <= ticks <= 11:
-        raise ValueError('tick count must be 0–11')
+    if not 0 <= ticks <= 180:
+        raise ValueError('tick count must be 0–180')
     email, password = os.environ.get('VOLYX_EMAIL'), os.environ.get('VOLYX_PASSWORD')
     if not email or not password:
         raise ValueError('missing VolyxHost secrets')
@@ -80,7 +80,10 @@ def run(ticks):
         print(f"Daily claimed {res['reward']}; balance {balance} -> {actual['credits']}", flush=True)
     else:
         print('Daily reward not yet due; skipped', flush=True)
+    started = time.monotonic()
     for i in range(ticks):
+        if time.monotonic() - started > 202 * 60:
+            raise RuntimeError("AFK time budget exhausted before reaching requested ticks")
         summary = c.request('/api/economy/summary')
         used, limit, rate = usage(summary)
         print(f'AFK today {used}/{limit} min; rate {rate}/min', flush=True)
@@ -89,6 +92,11 @@ def run(ticks):
             break
         # The page itself waits one minute before its first tick.
         time.sleep(61)
+        # Another session may have consumed the remaining daily quota while we slept.
+        used, limit, rate = usage(c.request('/api/economy/summary'))
+        if used >= limit:
+            print('Daily cap reached during wait; stop', flush=True)
+            break
         before = c.user()['credits']
         result = c.request('/api/economy/afk/tick', {})
         after = c.user()['credits']
@@ -103,7 +111,7 @@ def run(ticks):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('--ticks', type=int, default=11)
+    parser.add_argument('--ticks', type=int, default=180)
     args = parser.parse_args()
     try:
         run(args.ticks)

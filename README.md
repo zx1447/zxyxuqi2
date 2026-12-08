@@ -1,7 +1,7 @@
 # VolyxHost daily and AFK
 
-Code on `volyxhost`; workflow on `main`. Credentials only in `VOLYX_EMAIL` and `VOLYX_PASSWORD` repository Secrets. Direct official HTTPS; no proxy. Does not create, renew, or start servers.
+Code in `volyxhost`, workflow in `main`. Credentials only in `VOLYX_EMAIL` and `VOLYX_PASSWORD` repository Secrets. Direct official HTTPS; no proxy. Does not create, renew, or start servers.
 
-Workflow checks at 00:19, 06:19, 12:19, 18:19 UTC, 11 ticks max per run, 61 seconds each, within the user's default 15-minute limit. That is approximately 44 AFK minutes/day, not the 180-minute daily cap. No workflow chaining. Manual smoke test can request 0–11 ticks.
+Schedule checks 00:19, 06:19, 12:19, 18:19 UTC. The first check after reset aims to use the remaining AFK daily cap with up to 180 ticks spaced by at least 61s, about 3+ hours if empty. Later checks stop if the cap is already reached; they can catch up after interruption or delay. User explicitly requested full quota and authorized a longer run. Job timeout 210 minutes, no chaining or self-dispatch. Check logs; GitHub cron may be delayed or skipped.
 
-Daily claim only when `last_daily_at` is at least 24h30s ago; server implementation indicates a rolling 24-hour cooldown, not necessarily a calendar-day reset. The script checks current daily AFK usage, stops at cap or errors, and reads balance around every reward. POSTs are never automatically retried. The account had zero servers at setup. GitHub cron may be delayed or skipped; check logs. GitHub-hosted runner AFK usage may violate GitHub runner terms.
+Daily claim only when `last_daily_at` is at least 24 hours 30 seconds ago; server source indicates a rolling 24-hour cooldown. Daily AFK usage is checked before every heartbeat, including immediately after waiting; stop at cap or errors. Balance is read around each reward. POSTs never retry automatically. Account had zero servers at setup. GitHub-hosted runner AFK usage may violate GitHub runner terms.
