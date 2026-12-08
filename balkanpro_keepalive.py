@@ -206,10 +206,9 @@ def login_if_needed(page):
         return False
 
 
-def run_flow(use_proxy):
-    """跑一遍完整流程。0=成功或窗口外跳过；非 0=失败（可换直连重试）。"""
-    proxy = {"server": "socks5://127.0.0.1:40001"} if use_proxy else None
-    tag = "WARP" if use_proxy else "直连"
+def run_flow(proxy_str, tag):
+    """跑一遍完整流程。0=成功或窗口外跳过；非 0=失败（可降级重试）。"""
+    proxy = {"server": proxy_str} if proxy_str else None
     log(f"=== {tag} 模式 ===")
     try:
         with Camoufox(headless=True, humanize=True, proxy=proxy) as browser:
@@ -275,14 +274,20 @@ def run_flow(use_proxy):
 
 
 def main():
-    if os.environ.get("WARP_OK") == "1":
-        code = run_flow(True)
+    home = os.environ.get("HOME_PROXY", "").strip()
+    if home:
+        code = run_flow(home, "家宽")
         if code == 0:
             return 0
-        log(f"⚠️ WARP 模式未成功（exit={code}），自动改直连重试一遍…")
+        log(f"⚠️ 家宽模式未成功（exit={code}），降级 WARP…")
+    if os.environ.get("WARP_OK") == "1":
+        code = run_flow("socks5://127.0.0.1:40001", "WARP")
+        if code == 0:
+            return 0
+        log(f"⚠️ WARP 模式未成功（exit={code}），降级直连…")
     else:
-        log("WARP_OK!=1，直接直连模式")
-    return run_flow(False)
+        log("WARP_OK!=1 且无家宽，直接直连模式")
+    return run_flow(None, "直连")
 
 
 if __name__ == "__main__":
