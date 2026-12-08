@@ -131,12 +131,19 @@ def main():
         time.sleep(3)
         log("登录成功:", page.url)
 
-        # 服务列表
-        page.goto(f"{BASE}/services", wait_until="domcontentloaded", timeout=60000)
+        # 直达用户指定的续期页 /services/134（用户 2026-12-08 提供）
+        service_id = os.environ.get("OBSDN_SERVICE_ID", "134")
+        page.goto(f"{BASE}/services/{service_id}", wait_until="domcontentloaded", timeout=60000)
         time.sleep(6)
         body = page.evaluate("()=>document.body.innerText")
-        shot(page, "ob_services")
-        log("服务页文本（前 600）:", body.replace("\n", " ")[:600])
+        shot(page, "ob_service")
+        log(f"服务 {service_id} 页文本（前 600）:", body.replace("\n", " ")[:600])
+        if "/services/" not in page.url or "Sign" in body[:200]:
+            log("服务页未直达，回退 /services 列表…")
+            page.goto(f"{BASE}/services", wait_until="domcontentloaded", timeout=60000)
+            time.sleep(6)
+            body = page.evaluate("()=>document.body.innerText")
+            shot(page, "ob_services")
 
         # 找 Renew 入口（按钮/链接，大小写不敏感）
         target = page.query_selector("button:has-text('Renew'), a:has-text('Renew'), "
