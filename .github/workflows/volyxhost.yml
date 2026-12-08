@@ -1,11 +1,13 @@
 name: VolyxHost daily and AFK
 on:
+  schedule:
+    - cron: '19 0,6,12,18 * * *'
   workflow_dispatch:
     inputs:
       ticks:
-        description: 'AFK ticks (0–11, for smoke testing)'
+        description: 'AFK ticks (0–180, 180 aims for daily cap)'
         required: false
-        default: '11'
+        default: '180'
 concurrency:
   group: volyxhost-daily-afk
   cancel-in-progress: false
@@ -14,7 +16,7 @@ permissions:
 jobs:
   volyx:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 210
     steps:
       - uses: actions/checkout@v4
         with:
@@ -28,5 +30,5 @@ jobs:
         env:
           VOLYX_EMAIL: ${{ secrets.VOLYX_EMAIL }}
           VOLYX_PASSWORD: ${{ secrets.VOLYX_PASSWORD }}
-          TICKS: ${{ inputs.ticks || '11' }}
+          TICKS: ${{ inputs.ticks || '180' }}
         run: python -u volyx.py --ticks "$TICKS"
