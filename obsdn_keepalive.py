@@ -68,8 +68,13 @@ def main():
         log("::error::缺少 OBSDN_EMAIL/OBSDN_PASSWORD")
         return 1
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(headless=False, args=[
-            "--disable-blink-features=AutomationControlled", "--no-first-run"])
+        try:
+            browser = pw.chromium.launch(channel="chrome", headless=False, args=[
+                "--disable-blink-features=AutomationControlled", "--no-first-run"])
+            log("用系统 Chrome")
+        except Exception:
+            browser = pw.chromium.launch(headless=False, args=[
+                "--disable-blink-features=AutomationControlled", "--no-first-run"])
         ctx = browser.new_context(viewport={"width": 1366, "height": 900}, locale="en-US")
         page = ctx.new_page()
 
