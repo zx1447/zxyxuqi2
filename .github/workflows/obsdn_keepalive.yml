@@ -70,3 +70,11 @@ jobs:
           OBSDN_EMAIL: ${{ secrets.OBSDN_EMAIL }}
           OBSDN_PASSWORD: ${{ secrets.OBSDN_PASSWORD }}
         run: python3 obsdn_keepalive.py
+
+      - name: 上传截图
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: obsdnhost-shots
+          path: /tmp/*.png
+          if-no-files-found: ignore
