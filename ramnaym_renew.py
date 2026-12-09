@@ -175,38 +175,53 @@ def sponsored_pass(page,attempt):
     #    #renewVerification（invisible 型自动出 token，visible 型要点复选框））
     if not fclick(sponsor.locator('#continueMain'),'continueMain'):
         sponsor.evaluate("()=>{const e=document.querySelector('#continueMain'); if(e) e.click();}")
-    token_ok=False;last_click=0.0;deadline2=time.time()+120;last_key=''
+    token_ok=False;last_click=0.0;last_log=0.0;deadline2=time.time()+150;last_key='';err_seen=set()
     while time.time()<deadline2 and not token_ok:
         try:
             st=sponsor.evaluate("""()=>{const s=document.getElementById('renewStatus');
                 const w=document.getElementById('renewVerification');
                 const i=w?w.querySelector('input[name="cf-turnstile-response"]'):null;
                 const b=document.getElementById('closeInter');
-                return {status:s?s.textContent.slice(0,60):'',hasWidget:!!w,
+                return {status:s?s.textContent.slice(0,50):'',hasWidget:!!w,
                     iframeN:w?w.querySelectorAll('iframe').length:0,
                     token:i?!!i.value:false,disabled:b?b.disabled:null,
-                    tsApi:typeof window.turnstile}""")
-        except Exception:
+                    tsApi:typeof window.turnstile,
+                    iframes:[...document.querySelectorAll('iframe')].map(f=>f.src.slice(0,60)).slice(0,6)}""")
+        except Exception as e:
+            if type(e).__name__ not in err_seen:
+                err_seen.add(type(e).__name__)
+                print('token 循环 evaluate 异常:',type(e).__name__,str(e)[:110],flush=True)
             st=None
         if st:
-            key=str({k:v for k,v in st.items() if k!='status'})
-            if key!=last_key:
-                print('token 等待状态:',json.dumps(st,ensure_ascii=False),flush=True)
-                last_key=key
+            now=time.time()
+            if now-last_log>12 or (st.get('token') or st.get('disabled') is False):
+                print('token 等待状态:',json.dumps(st,ensure_ascii=False)[:400],flush=True)
+                last_log=now
             if st.get('token') or st.get('disabled') is False:
                 token_ok=True;break
-            # 竞态自愈：onload 早于 interstitial 触发时页面不会重渲染 widget
-            if st.get('tsApi')=='object' and st.get('hasWidget') and not st.get('iframeN') and time.time()-last_click>6:
+            # 自愈链：API 未加载→注入 loader；容器缺失→创建；存在但没渲染→手动渲染
+            if time.time()-last_click>7:
                 try:
-                    r=sponsor.evaluate("""()=>{try{
-                        if (typeof renderRenewWidget==='function'){renderRenewWidget();return 'called'}
-                        if (typeof window.onRamnaymTurnstileLoad==='function'){window.onRamnaymTurnstileLoad();return 'onload'}
-                        return 'no-fn'}catch(e){return 'err:'+String(e).slice(0,60)}}""")
-                    print('补渲染 widget:',r,flush=True)
+                    r=sponsor.evaluate("""()=>{
+                        if (typeof window.turnstile!=='object'){
+                            const s=document.createElement('script');
+                            s.src='https://challenges.cloudflare.com/turnstile/v0/api.js?onload=onRamnaymTurnstileLoad&render=explicit';
+                            document.head.appendChild(s);
+                            return 'injected-turnstile-api';
+                        }
+                        const c=document.querySelector('.inter-card');
+                        if (!document.getElementById('renewVerification') && c){
+                            const d=document.createElement('div');
+                            d.id='renewVerification'; c.insertBefore(d, document.getElementById('closeInter'));
+                        }
+                        try{ if (typeof renderRenewWidget==='function'){renderRenewWidget();return 'rendered'}
+                             if (typeof window.onRamnaymTurnstileLoad==='function'){window.onRamnaymTurnstileLoad();return 'onload'}
+                             return 'no-fn'}catch(e){return 'err:'+String(e).slice(0,60)}}""")
+                    print('widget 自愈:',r,flush=True)
                 except Exception as e:
-                    print('补渲染异常:',type(e).__name__,flush=True)
+                    print('widget 自愈异常:',type(e).__name__,flush=True)
                 last_click=time.time()
-            if st.get('hasWidget') and st.get('iframeN') and time.time()-last_click>8:
+            if st.get('iframeN') and time.time()-last_click>8:
                 try:
                     tb=sponsor.locator('#renewVerification iframe, #renewVerification [class*="turnstile"]').first.bounding_box()
                     if tb and tb.get('height',0)>20:
@@ -249,10 +264,10 @@ def sponsored_pass(page,attempt):
             out.push('RENEW_LINK='+(link?link.href:'none').slice(0,300));
             [...document.querySelectorAll('script:not([src])')]
               .filter(s=>/closeInter|continueMain|event|sponsor|renew/i.test(s.textContent))
-              .slice(0,5).forEach((s,i)=>out.push('SCRIPT'+i+'='+s.textContent.trim().slice(0,3500)));
+              .slice(0,3).forEach((s,i)=>out.push('SCRIPT'+i+'='+s.textContent.trim().slice(0,11000)));
             return out.join('\\n\\n')}""")
         print('SPONSOR_JS_DUMP_BEGIN',flush=True)
-        for chunk in [js[i:i+3800] for i in range(0,min(len(js),19000),3800)]:
+        for chunk in [js[i:i+3800] for i in range(0,min(len(js),38000),3800)]:
             print(chunk,flush=True)
         print('SPONSOR_JS_DUMP_END',flush=True)
     except Exception as e:
