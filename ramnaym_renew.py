@@ -95,9 +95,20 @@ def sponsored_pass(page,attempt):
         try:
             u=r.url
             if 'challenges.cloudflare.com' in u:return
-            if r.resource_type in ('xhr','fetch') or r.method=='POST':seen.append(f'{r.method} {u[:110]}')
+            if r.resource_type in ('xhr','fetch') or r.method=='POST':
+                pd=''
+                try:pd=(r.post_data or '')[:200]
+                except Exception:pass
+                seen.append(f'{r.method} {u[:110]} body={pd}')
         except Exception:pass
     sponsor.on('request',_on_req)
+    resp_info=[]
+    def _on_resp(r):
+        try:
+            if 'ramnaym-renew' in r.url or 'event' in r.url:
+                resp_info.append(f'{r.status} {r.url[:110]}')
+        except Exception:pass
+    sponsor.on('response',_on_resp)
     console=[]
     def _on_console(m):
         try:
@@ -183,7 +194,23 @@ def sponsored_pass(page,attempt):
             print('closeInter JS click 失败:',type(e).__name__,flush=True)
     time.sleep(3)
     if seen:print('赞助页 XHR/POST:',json.dumps(seen[:12],ensure_ascii=False),flush=True)
+    if resp_info:print('赞助页响应码:',json.dumps(resp_info[:10],ensure_ascii=False),flush=True)
     if console:print('赞助页 console:',json.dumps(console[:8],ensure_ascii=False),flush=True)
+    # 完整 dump 赞助页 inline JS（离线分析 closeInter/event 的真实逻辑）
+    try:
+        js=sponsor.evaluate("""()=>{const out=[];
+            const link=[...document.querySelectorAll('a')].find(a=>/blitz-ly/i.test(a.href||''));
+            out.push('RENEW_LINK='+(link?link.href:'none').slice(0,300));
+            [...document.querySelectorAll('script:not([src])')]
+              .filter(s=>/closeInter|continueMain|event|sponsor|renew/i.test(s.textContent))
+              .slice(0,5).forEach((s,i)=>out.push('SCRIPT'+i+'='+s.textContent.trim().slice(0,3500)));
+            return out.join('\\n\\n')}""")
+        print('SPONSOR_JS_DUMP_BEGIN',flush=True)
+        for chunk in [js[i:i+3800] for i in range(0,min(len(js),19000),3800)]:
+            print(chunk,flush=True)
+        print('SPONSOR_JS_DUMP_END',flush=True)
+    except Exception as e:
+        print('JS dump 失败:',type(e).__name__,flush=True)
     # 关闭按钮后：本页跳回 ramnaym，或新标签直接关闭 —— 两者都算流程走完
     try:
         sponsor.wait_for_url('https://ramnaymcloud.com/**',timeout=45000)
