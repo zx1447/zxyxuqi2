@@ -170,13 +170,39 @@ def sponsored_pass(page,attempt):
             sponsor.bring_to_front()
     except Exception as e:
         print('Open Sponsor 流程异常:',type(e).__name__,flush=True)
-    # 3) continueMain（仅当 closeInter 还不可见）
-    if not sponsor.locator('#closeInter').is_visible():
-        if not fclick(sponsor.locator('#continueMain'),'continueMain'):
-            sponsor.evaluate("()=>{const e=document.querySelector('#continueMain'); if(e) e.click();}")
-        time.sleep(2)
-    if not sponsor.locator('#closeInter').is_visible():raise RuntimeError('Final continuation unavailable')
-    # 4) closeInter force；无跳转 → JS 兜底一次
+    # 3) continueMain 弹出 interstitial（12-09 JS dump 实证机制：
+    #    closeInter 在 Turnstile token 到手前是 disabled 的；widget 渲染在
+    #    #renewVerification（invisible 型自动出 token，visible 型要点复选框））
+    if not fclick(sponsor.locator('#continueMain'),'continueMain'):
+        sponsor.evaluate("()=>{const e=document.querySelector('#continueMain'); if(e) e.click();}")
+    token_ok=False;last_click=0.0;deadline2=time.time()+90
+    while time.time()<deadline2 and not token_ok:
+        try:
+            st=sponsor.evaluate("""()=>{const s=document.getElementById('renewStatus');
+                const w=document.getElementById('renewVerification');
+                const i=w?w.querySelector('input[name="cf-turnstile-response"]'):null;
+                const b=document.getElementById('closeInter');
+                return {status:s?s.textContent:'',hasWidget:!!w,token:i?!!i.value:false,
+                        btnDisabled:b?b.disabled:null}}""")
+        except Exception:
+            st=None
+        if st:
+            if st.get('token') or 'ready' in (st.get('status') or '').lower() or st.get('btnDisabled') is False:
+                token_ok=True;break
+            if st.get('hasWidget') and time.time()-last_click>8:
+                try:
+                    tb=sponsor.locator('#renewVerification iframe, #renewVerification [class*="turnstile"]').first.bounding_box()
+                    if tb and tb.get('height',0)>20:
+                        sponsor.mouse.click(tb['x']+30,tb['y']+tb['height']/2)
+                        print(f"已点 interstitial Turnstile 复选框 @({tb['x']+30:.0f},{tb['y']+tb['height']/2:.0f})",flush=True)
+                except Exception:pass
+                last_click=time.time()
+        time.sleep(3)
+    if not token_ok:
+        diag_dump(sponsor,'no_turnstile_token')
+        raise TimeoutError('interstitial Turnstile token not obtained in 90s')
+    print('Turnstile token OK，点 closeInter 续期…',flush=True)
+    # 4) closeInter（此时已 enable）；无跳转 → JS 兜底一次
     if fclick(sponsor.locator('#closeInter'),'closeInter'):
         time.sleep(4)
         try:
