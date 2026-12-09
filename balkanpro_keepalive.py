@@ -287,7 +287,7 @@ def run_flow(proxy_str, tag):
                     // 服务端合法枚举（12-09 实测）：weekly/monthly/quarterly/yearly/
                     // lifetime/custom_*。免费 4 天套餐 monthly 会报 not available
                     // → 本服务的真实 cycle 大概率是页面里埋的 custom_* plan ID
-                    const customs=[...new Set(html.match(/custom_[a-zA-Z0-9_\-]+/g)||[])].slice(0,6);
+                    const customs=[...new Set(html.match(/custom_[a-zA-Z0-9_-]+/g)||[])].slice(0,6);
                     out.customs=customs;
                     // 点页面上自己的 Renew 按钮，让真实表单/弹窗渲染出来
                     const btn=[...document.querySelectorAll('button,a')]
