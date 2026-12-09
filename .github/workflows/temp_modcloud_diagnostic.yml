@@ -1,0 +1,53 @@
+name: Temporary ModCloud read-only diagnostic
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: modcloud
+          persist-credentials: false
+      - name: Read tier and slot state only
+        env:
+          MODCLOUD_EMAIL: ${{ secrets.MODCLOUD_EMAIL }}
+          MODCLOUD_PASSWORD: ${{ secrets.MODCLOUD_PASSWORD }}
+        run: |
+          python - <<'PY'
+          import os, json
+          import modcloud_keepalive as m
+          code, x = m.req(m.API+'/auth/login', 'POST', {'email':os.environ['MODCLOUD_EMAIL'], 'password':os.environ['MODCLOUD_PASSWORD']}, retries=1)
+          if code != 200 or not x.get('customToken'): raise SystemExit('Login failed HTTP '+str(code))
+          code, fb = m.req('https://identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken?key='+m.FB_KEY, 'POST', {'token':x['customToken'],'returnSecureToken':True}, retries=1)
+          if code != 200 or not fb.get('idToken'): raise SystemExit('Token exchange failed HTTP '+str(code))
+          token=fb['idToken']
+          for path in ['/tier','/api/user/slots']:
+              code, data=m.req(m.API+path,token=token,retries=1)
+              print('PATH',path,'HTTP',code,flush=True)
+              if code != 200: raise SystemExit('Read failed')
+              if path=='/tier': print('TIER',json.dumps({k:data.get(k) for k in ['tier','expiresAt','slotUid','slotName']},ensure_ascii=False),flush=True)
+              else:
+                  print('SLOTS',json.dumps([{k:x.get(k) for k in ['uid','slot_name','slot_number','tier','tier_expires_at','status','app_status','deployment_status']} for x in data.get('slots',[])],ensure_ascii=False),flush=True)
+          import urllib.request
+          slot = 'lvPcqnOs10OJekbQBfSclEENzlz1'
+          for path in ['/status', '/files']:
+              req=urllib.request.Request(m.API+path, headers={'Accept':'application/json','User-Agent':m.UA,'Authorization':'Bearer '+token,'Origin':m.ORIGIN,'x-slot-id':slot})
+              try:
+                  with urllib.request.urlopen(req,timeout=25) as res:
+                      data=json.load(res); print('PATH',path,'HTTP',res.status, flush=True)
+                      if path=='/files': print('FILES count',len(data) if isinstance(data,list) else len(data.get('files',[])), 'type',type(data).__name__,flush=True)
+                      else: print('STATUS safe fields', json.dumps({k:data.get(k) for k in ['status','containerStatus','isRunning','running','purged','error','message'] if k in data},ensure_ascii=False), 'keys', list(data.keys()),flush=True)
+              except Exception as e:
+                  import urllib.error
+                  detail = ''
+                  if isinstance(e, urllib.error.HTTPError):
+                      try:
+                          err=json.loads(e.read().decode()); detail=json.dumps({k:err.get(k) for k in ['error','code','message'] if k in err},ensure_ascii=False)
+                      except Exception: detail='non-JSON error'
+                  print('READ FAILED',path,type(e).__name__,getattr(e,'code',''),detail,flush=True)
+
+          PY
