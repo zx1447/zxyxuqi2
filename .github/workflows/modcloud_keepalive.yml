@@ -3,7 +3,7 @@ name: ModCloud Keepalive
 # modcloud（dash.modcloud.dev / api.modvc.org）免费套餐 24h 会话续期。
 # 纯 HTTP 协议流：auth/login → Firebase customToken → POST /renew-free。
 # 剩余 <2h 才解锁续期；早续返回 400 EARLY_RENEWAL_BLOCKED，属正常跳过（exit 0）。
-# 每 6h 跑一次：最坏情况剩余 2h 内必有一次运行落在窗口里，到期时间永远不会归零。
+# 每 6h 检查一次，但只在最后 2h 可续期，因此可能错过窗口。
 
 on:
   schedule:
@@ -30,7 +30,10 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: 登录 + 续期
+      - name: 应用状态安全测试
+        run: python3 -m unittest -v test_modcloud.py
+
+      - name: 登录、续期并检查应用状态
         env:
           MODCLOUD_EMAIL: ${{ secrets.MODCLOUD_EMAIL }}
           MODCLOUD_PASSWORD: ${{ secrets.MODCLOUD_PASSWORD }}
