@@ -89,13 +89,21 @@ def sponsored_pass(page,attempt):
     if u.scheme!='https' or u.hostname!='blitz-ly.com' or u.path!='/ramnaym-renew':
         raise RuntimeError(f'Unexpected sponsored renewal page: {sponsor.url[:90]}')
     print('Sponsored renewal page opened; waiting for the real countdown.',flush=True)
-    # 记录赞助页发出的请求（看 closeInter 到底调了什么接口）
+    # 记录赞助页请求与 console 错误（12-09 实证 blitz-ly 加了 CF 保护）
     seen=[]
     def _on_req(r):
         try:
-            if r.resource_type in ('xhr','fetch') or r.method=='POST':seen.append(f'{r.method} {r.url[:110]}')
+            u=r.url
+            if 'challenges.cloudflare.com' in u:return
+            if r.resource_type in ('xhr','fetch') or r.method=='POST':seen.append(f'{r.method} {u[:110]}')
         except Exception:pass
     sponsor.on('request',_on_req)
+    console=[]
+    def _on_console(m):
+        try:
+            if m.type in ('error','warning'):console.append(f'{m.type}:{m.text[:120]}')
+        except Exception:pass
+    sponsor.on('console',_on_console)
     deadline=time.time()+150;ready=False;last=''
     while time.time()<deadline:
         try:
@@ -111,48 +119,74 @@ def sponsored_pass(page,attempt):
     if not ready:
         diag_dump(sponsor,f'countdown_timeout_{attempt}')
         raise TimeoutError('#continueMain never became ready in 150s')
-    # 2026-12-09 实测：普通 click 被 ad 覆盖层挡住（actionability 超时），
-    # JS 合成 click 发出但续期未生效 → 站点可能校验真实点击/广告曝光。
-    # 顺序：force click（受信任事件，跳过 hit-testing）→ 点 Open Sponsor 看广告
-    # → 再 force closeInter → JS click 最后兜底。全程记录 XHR。
+    # 12-09 三轮实证：①普通 click 被 CF/ad 层挡住（actionability 超时）
+    # ②JS 合成 click 发出但续期不生效（XHR 只有 challenges.cloudflare.com）
+    # → blitz-ly 新加了 CF 保护，closeInter 可能要 Turnstile token / 广告曝光。
+    # 顺序：探测点 Turnstile → Open Sponsor 看广告 → continueMain → force
+    # closeInter → 无跳转再 JS 兜底。全程记录请求与 console。
     def fclick(loc,tag):
         try:
             loc.click(timeout=8000,force=True)
             print(f'{tag} force click OK',flush=True);return True
         except Exception as e:
             print(f'{tag} force click 失败:',type(e).__name__,flush=True);return False
+    # 1) 赞助页自己的 Turnstile（若有）→ 容器内复选框坐标点击
+    try:
+        tb=None
+        for sel in ('iframe[src*="challenges.cloudflare.com"]','[class*="turnstile"]','[data-sitekey]'):
+            loc=sponsor.locator(sel).first
+            if loc.count():
+                b=loc.bounding_box()
+                if b and b.get('height',0)>20:tb=b;break
+        if tb:
+            sponsor.mouse.click(tb['x']+30,tb['y']+tb['height']/2)
+            print(f'已点赞助页 Turnstile @({tb["x"]+30:.0f},{tb["y"]+tb["height"]/2:.0f})',flush=True)
+            time.sleep(6)
+    except Exception as e:
+        print('赞助页 Turnstile 探测异常:',type(e).__name__,flush=True)
+    # 2) 先看广告（Open Sponsor）——很多赞助流要求曝光后 continue 才生效
+    try:
+        sp=sponsor.locator('#sponsorBtn')
+        if sp.count() and sp.is_visible():
+            try:sp.click(timeout=6000,force=True)
+            except Exception:sp.evaluate("e=>e.click()")
+            print('已点 Open Sponsor（看广告）…',flush=True)
+            time.sleep(9)
+            for p in sponsor.context.pages:
+                if p is not sponsor and 'blitz-ly.com' not in (p.url or ''):
+                    try:p.close()
+                    except Exception:pass
+            sponsor.bring_to_front()
+    except Exception as e:
+        print('Open Sponsor 流程异常:',type(e).__name__,flush=True)
+    # 3) continueMain（仅当 closeInter 还不可见）
     if not sponsor.locator('#closeInter').is_visible():
         if not fclick(sponsor.locator('#continueMain'),'continueMain'):
             sponsor.evaluate("()=>{const e=document.querySelector('#continueMain'); if(e) e.click();}")
         time.sleep(2)
     if not sponsor.locator('#closeInter').is_visible():raise RuntimeError('Final continuation unavailable')
-    if not fclick(sponsor.locator('#closeInter'),'closeInter'):
+    # 4) closeInter force；无跳转 → JS 兜底一次
+    if fclick(sponsor.locator('#closeInter'),'closeInter'):
+        time.sleep(4)
         try:
-            sp=sponsor.locator('#sponsorBtn')
-            if sp.count():
-                try:sp.click(timeout=6000,force=True)
-                except Exception:sp.evaluate("e=>e.click()")
-                print('已点 Open Sponsor（看广告）…',flush=True)
-                time.sleep(8)
-                for p in sponsor.context.pages:
-                    if p is not sponsor and 'blitz-ly.com' not in (p.url or ''):
-                        try:p.close()
-                        except Exception:pass
-                sponsor.bring_to_front()
+            still='blitz-ly.com' in (sponsor.url or '')
+        except Exception:
+            still=False
+        if still:
+            print('force click 后无跳转，JS click 兜底…',flush=True)
+            sponsor.evaluate("()=>{const e=document.querySelector('#closeInter'); if(e) e.click();}")
+    else:
+        try:
+            sponsor.evaluate("()=>{const e=document.querySelector('#closeInter'); if(e) e.click();}")
+            print('closeInter JS click 兜底已发',flush=True)
         except Exception as e:
-            print('Open Sponsor 流程异常:',type(e).__name__,flush=True)
-        if not fclick(sponsor.locator('#closeInter'),'closeInter(2)'):
-            try:
-                sponsor.evaluate("()=>{const e=document.querySelector('#closeInter'); if(e) e.click();}")
-                print('closeInter JS click 兜底已发',flush=True)
-            except Exception as e:
-                print('closeInter JS click 失败:',type(e).__name__,flush=True)
+            print('closeInter JS click 失败:',type(e).__name__,flush=True)
     time.sleep(3)
-    if seen:
-        print('赞助页 XHR/POST:',json.dumps(seen[:12],ensure_ascii=False),flush=True)
+    if seen:print('赞助页 XHR/POST:',json.dumps(seen[:12],ensure_ascii=False),flush=True)
+    if console:print('赞助页 console:',json.dumps(console[:8],ensure_ascii=False),flush=True)
     # 关闭按钮后：本页跳回 ramnaym，或新标签直接关闭 —— 两者都算流程走完
     try:
-        sponsor.wait_for_url('https://ramnaymcloud.com/**',timeout=30000)
+        sponsor.wait_for_url('https://ramnaymcloud.com/**',timeout=45000)
     except Exception:
         print('Sponsored page did not navigate back (likely closed); continuing on manage page.',flush=True)
 
