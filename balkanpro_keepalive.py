@@ -283,16 +283,40 @@ def run_flow(proxy_str, tag):
             res = page.evaluate(
                 """async (sid)=>{
                     const csrf=document.querySelector('meta[name="csrf-token"]')?.content||'';
+                    // 2026-12-08 实测：窗口内 renew 必须带 billing_cycle（缺了报
+                    // 422 "The billing cycle field is required."）。优先取页面里
+                    // 真实表单/下拉框的值，取不到按免费套餐最常见的 monthly 兜底
+                    let bc='';
+                    const sel=document.querySelector('select[name="billing_cycle"]');
+                    if (sel) bc=sel.value||sel.options?.[sel.selectedIndex]?.value||'';
+                    if (!bc){
+                        const inp=document.querySelector('input[name="billing_cycle"]');
+                        if (inp) bc=inp.value||'';
+                    }
+                    if (!bc){
+                        const form=document.querySelector('form[action*="renew"]');
+                        if (form) bc=new FormData(form).get('billing_cycle')||'';
+                    }
+                    if (!bc) bc='monthly';
                     const r=await fetch(`/services/${sid}/renew`,{method:'POST',credentials:'include',
                         headers:{'Content-Type':'application/json','X-CSRF-TOKEN':csrf,
-                                 'X-Requested-With':'XMLHttpRequest',Accept:'application/json'}});
+                                 'X-Requested-With':'XMLHttpRequest',Accept:'application/json'},
+                        body:JSON.stringify({billing_cycle:bc})});
                     let b=await r.text();
-                    return {status:r.status, body:b.slice(0,600)};
+                    return {status:r.status, body:b.slice(0,600), billing_cycle:bc};
                 }""", SERVICE_ID)
             log("renew 响应:", json.dumps(res, ensure_ascii=False)[:400])
 
             status = res["status"]
             body = res["body"]
+            if status == 422 and "billing cycle" in body.lower():
+                # 带了 billing_cycle 仍 422 → dump 真实表单结构，明天窗口内照着改
+                diag = page.evaluate(
+                    """()=>{const f=document.querySelector('form[action*="renew"]');
+                        const s=document.querySelector('select[name="billing_cycle"]');
+                        return JSON.stringify({form:f?f.outerHTML.slice(0,600):null,
+                            options:s?[...s.options].map(o=>o.value):null});}""")
+                log("billing_cycle 诊断:", diag)
             if status == 422 and "free_renew_too_early" in body:
                 unlock = ""
                 try:
