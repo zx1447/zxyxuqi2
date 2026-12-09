@@ -3,6 +3,10 @@ from unittest.mock import patch
 import modcloud_keepalive as m
 
 class StatusTests(unittest.TestCase):
+    def setUp(self):
+        patcher = patch.object(m, "log")
+        patcher.start()
+        self.addCleanup(patcher.stop)
     def test_running(self):
         with patch.object(m, 'req', return_value=(200, {'status':'running'})) as req:
             self.assertTrue(m.check_status('token','slot'))
