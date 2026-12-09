@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Use the real renewal flow for one RamNaym Cloud project."""
-import os,sys,time
+import os,sys,time,json
 from datetime import datetime,timezone
 from urllib.parse import urlparse
 from playwright.sync_api import sync_playwright,TimeoutError as BrowserTimeout
@@ -62,10 +62,14 @@ def diag_dump(page,tag):
     try:
         info=page.evaluate("""()=>{const g=id=>{const e=document.querySelector(id);
             return e?{cls:e.className.toString().slice(0,80),txt:(e.innerText||'').trim().slice(0,40),vis:!!(e.offsetWidth||e.offsetHeight)}:null};
+            const scripts=[...document.querySelectorAll('script:not([src])')]
+                .map(s=>s.textContent).filter(s=>/closeInter|continueMain|sponsor|renew/i.test(s))
+                .map(s=>s.trim().slice(0,1200));
             return JSON.stringify({url:location.href.slice(0,90),title:document.title.slice(0,60),
-            continueMain:g('#continueMain'),closeInter:g('#closeInter'),
-            btns:[...document.querySelectorAll('button,a')].slice(0,10).map(e=>({id:e.id,t:(e.innerText||'').trim().slice(0,25)}))})}""")
-        print(f'DIAG[{tag}]:',info,flush=True)
+            continueMain:g('#continueMain'),closeInter:g('#closeInter'),sponsorBtn:g('#sponsorBtn'),
+            closeInterParent:(document.querySelector('#closeInter')?.parentElement?.outerHTML||'').slice(0,400),
+            scripts:scripts})}""")
+        print(f'DIAG[{tag}]:',info[:3500],flush=True)
     except Exception as e:
         print('DIAG failed:',type(e).__name__,flush=True)
     try:page.screenshot(path=f'/tmp/ramnaym_{tag}.png')
@@ -85,6 +89,13 @@ def sponsored_pass(page,attempt):
     if u.scheme!='https' or u.hostname!='blitz-ly.com' or u.path!='/ramnaym-renew':
         raise RuntimeError(f'Unexpected sponsored renewal page: {sponsor.url[:90]}')
     print('Sponsored renewal page opened; waiting for the real countdown.',flush=True)
+    # 记录赞助页发出的请求（看 closeInter 到底调了什么接口）
+    seen=[]
+    def _on_req(r):
+        try:
+            if r.resource_type in ('xhr','fetch') or r.method=='POST':seen.append(f'{r.method} {r.url[:110]}')
+        except Exception:pass
+    sponsor.on('request',_on_req)
     deadline=time.time()+150;ready=False;last=''
     while time.time()<deadline:
         try:
@@ -100,26 +111,45 @@ def sponsored_pass(page,attempt):
     if not ready:
         diag_dump(sponsor,f'countdown_timeout_{attempt}')
         raise TimeoutError('#continueMain never became ready in 150s')
-    # 2026-12-09 实测：按钮 ready+visible 但被 ad 覆盖层挡住 hit-testing，
-    # 普通 click 两次都在 15s actionability 超时 → JS 级 click 绕过
+    # 2026-12-09 实测：普通 click 被 ad 覆盖层挡住（actionability 超时），
+    # JS 合成 click 发出但续期未生效 → 站点可能校验真实点击/广告曝光。
+    # 顺序：force click（受信任事件，跳过 hit-testing）→ 点 Open Sponsor 看广告
+    # → 再 force closeInter → JS click 最后兜底。全程记录 XHR。
+    def fclick(loc,tag):
+        try:
+            loc.click(timeout=8000,force=True)
+            print(f'{tag} force click OK',flush=True);return True
+        except Exception as e:
+            print(f'{tag} force click 失败:',type(e).__name__,flush=True);return False
     if not sponsor.locator('#closeInter').is_visible():
-        try:sponsor.locator('#continueMain').click(timeout=8000)
-        except Exception:
-            try:
-                sponsor.evaluate("()=>{const e=document.querySelector('#continueMain'); if(e) e.click();}")
-                print('continueMain 普通 click 超时，已用 JS click 兜底',flush=True)
-            except Exception as e:
-                print('continueMain JS click 失败:',type(e).__name__,flush=True)
+        if not fclick(sponsor.locator('#continueMain'),'continueMain'):
+            sponsor.evaluate("()=>{const e=document.querySelector('#continueMain'); if(e) e.click();}")
         time.sleep(2)
     if not sponsor.locator('#closeInter').is_visible():raise RuntimeError('Final continuation unavailable')
-    try:
-        sponsor.locator('#closeInter').click(timeout=20000)
-    except Exception:
+    if not fclick(sponsor.locator('#closeInter'),'closeInter'):
         try:
-            sponsor.evaluate("()=>{const e=document.querySelector('#closeInter'); if(e) e.click();}")
-            print('closeInter 普通 click 超时，已用 JS click 兜底',flush=True)
+            sp=sponsor.locator('#sponsorBtn')
+            if sp.count():
+                try:sp.click(timeout=6000,force=True)
+                except Exception:sp.evaluate("e=>e.click()")
+                print('已点 Open Sponsor（看广告）…',flush=True)
+                time.sleep(8)
+                for p in sponsor.context.pages:
+                    if p is not sponsor and 'blitz-ly.com' not in (p.url or ''):
+                        try:p.close()
+                        except Exception:pass
+                sponsor.bring_to_front()
         except Exception as e:
-            print('closeInter JS click 失败:',type(e).__name__,flush=True)
+            print('Open Sponsor 流程异常:',type(e).__name__,flush=True)
+        if not fclick(sponsor.locator('#closeInter'),'closeInter(2)'):
+            try:
+                sponsor.evaluate("()=>{const e=document.querySelector('#closeInter'); if(e) e.click();}")
+                print('closeInter JS click 兜底已发',flush=True)
+            except Exception as e:
+                print('closeInter JS click 失败:',type(e).__name__,flush=True)
+    time.sleep(3)
+    if seen:
+        print('赞助页 XHR/POST:',json.dumps(seen[:12],ensure_ascii=False),flush=True)
     # 关闭按钮后：本页跳回 ramnaym，或新标签直接关闭 —— 两者都算流程走完
     try:
         sponsor.wait_for_url('https://ramnaymcloud.com/**',timeout=30000)
@@ -142,7 +172,9 @@ def renew(page):
             diag_dump(page,f'pass1_fail_{type(e).__name__}')
             on_manage(page)
     on_manage(page);after=expiry(page);print('Expiry after (UTC):',after.isoformat(),flush=True)
-    if after<=before:raise RuntimeError('Expiry did not advance; renewal unverified')
+    if after<=before:
+        diag_dump(page,'no_expiry_change')
+        raise RuntimeError('Expiry did not advance; renewal unverified')
     print('Verified expiry advanced by',int((after-before).total_seconds()),'seconds.',flush=True)
 
 
