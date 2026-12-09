@@ -283,24 +283,30 @@ def run_flow(proxy_str, tag):
             res = page.evaluate(
                 """async (sid)=>{
                     const out={steps:[]};
-                    // 1) 点页面上自己的 Renew 按钮，让真实表单/弹窗渲染出来
+                    const html=document.documentElement.innerHTML;
+                    // 服务端合法枚举（12-09 实测）：weekly/monthly/quarterly/yearly/
+                    // lifetime/custom_*。免费 4 天套餐 monthly 会报 not available
+                    // → 本服务的真实 cycle 大概率是页面里埋的 custom_* plan ID
+                    const customs=[...new Set(html.match(/custom_[a-zA-Z0-9_\-]+/g)||[])].slice(0,6);
+                    out.customs=customs;
+                    // 点页面上自己的 Renew 按钮，让真实表单/弹窗渲染出来
                     const btn=[...document.querySelectorAll('button,a')]
                         .find(e=>/renew/i.test(e.innerText||''));
                     if (btn){ btn.click();
                         out.steps.push('clicked renew btn');
                         await new Promise(r=>setTimeout(r,2500)); }
-                    // 2) 收集所有 select 的真实选项（弹窗出来后才有）
                     out.selects=[...document.querySelectorAll('select')].map(s=>({
                         name:s.name||s.id, value:s.value,
                         options:[...s.options].map(o=>o.value)}));
                     const pick=n=>{const s=document.querySelector(`select[name="${n}"]`);
                         return s?(s.value||s.options?.[s.selectedIndex]?.value||''):''};
                     const csrf=document.querySelector('meta[name="csrf-token"]')?.content||'';
-                    // 3) billing_cycle：弹窗 select 的真实值优先；读不到就按常见
-                    //    cycle 候选轮询（错误值只是 422 校验错，无副作用）
                     const bcSel=pick('billing_cycle');
-                    const cands=bcSel?[bcSel]:['monthly','quarterly','weekly','daily',
-                        'semiannually','annually','biannually'];
+                    // 候选：页面 custom_* → 弹窗 select 真实值 → 合法枚举兜底
+                    const cands=[...customs];
+                    if (bcSel && !cands.includes(bcSel)) cands.push(bcSel);
+                    for(const c of ['lifetime','weekly','quarterly','yearly','monthly'])
+                        if(!cands.includes(c)) cands.push(c);
                     const gw=pick('payment_gateway')||'free';
                     let last=null;
                     for(const bc of cands){
@@ -312,12 +318,13 @@ def run_flow(proxy_str, tag):
                         last={status:r.status, body:b.slice(0,400), sent:{billing_cycle:bc, payment_gateway:gw}};
                         out.steps.push(`${bc} -> ${r.status}`);
                         if (r.status===200) break;
-                        if (r.status===422 && !/field is required|not available/i.test(b)) break;
+                        if (r.status!==422) break;
+                        if (/free_renew_too_early/i.test(b)) break;
                     }
                     out.resp=last;
                     return out;
                 }""", SERVICE_ID)
-            log("renew 响应:", json.dumps(res, ensure_ascii=False)[:600])
+            log("renew 响应:", json.dumps(res, ensure_ascii=False)[:700])
 
             status = res.get("resp", {}).get("status", 0)
             body = res.get("resp", {}).get("body", "")
