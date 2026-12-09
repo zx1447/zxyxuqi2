@@ -100,12 +100,26 @@ def sponsored_pass(page,attempt):
     if not ready:
         diag_dump(sponsor,f'countdown_timeout_{attempt}')
         raise TimeoutError('#continueMain never became ready in 150s')
+    # 2026-12-09 实测：按钮 ready+visible 但被 ad 覆盖层挡住 hit-testing，
+    # 普通 click 两次都在 15s actionability 超时 → JS 级 click 绕过
     if not sponsor.locator('#closeInter').is_visible():
         try:sponsor.locator('#continueMain').click(timeout=8000)
-        except BrowserTimeout:
-            if not sponsor.locator('#closeInter').is_visible():raise RuntimeError('Continue button blocked')
+        except Exception:
+            try:
+                sponsor.evaluate("()=>{const e=document.querySelector('#continueMain'); if(e) e.click();}")
+                print('continueMain 普通 click 超时，已用 JS click 兜底',flush=True)
+            except Exception as e:
+                print('continueMain JS click 失败:',type(e).__name__,flush=True)
+        time.sleep(2)
     if not sponsor.locator('#closeInter').is_visible():raise RuntimeError('Final continuation unavailable')
-    sponsor.locator('#closeInter').click(timeout=15000)
+    try:
+        sponsor.locator('#closeInter').click(timeout=20000)
+    except Exception:
+        try:
+            sponsor.evaluate("()=>{const e=document.querySelector('#closeInter'); if(e) e.click();}")
+            print('closeInter 普通 click 超时，已用 JS click 兜底',flush=True)
+        except Exception as e:
+            print('closeInter JS click 失败:',type(e).__name__,flush=True)
     # 关闭按钮后：本页跳回 ramnaym，或新标签直接关闭 —— 两者都算流程走完
     try:
         sponsor.wait_for_url('https://ramnaymcloud.com/**',timeout=30000)
