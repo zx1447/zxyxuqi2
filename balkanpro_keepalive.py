@@ -283,40 +283,50 @@ def run_flow(proxy_str, tag):
             res = page.evaluate(
                 """async (sid)=>{
                     const csrf=document.querySelector('meta[name="csrf-token"]')?.content||'';
-                    // 2026-12-08 实测：窗口内 renew 必须带 billing_cycle（缺了报
-                    // 422 "The billing cycle field is required."）。优先取页面里
-                    // 真实表单/下拉框的值，取不到按免费套餐最常见的 monthly 兜底
-                    let bc='';
-                    const sel=document.querySelector('select[name="billing_cycle"]');
-                    if (sel) bc=sel.value||sel.options?.[sel.selectedIndex]?.value||'';
-                    if (!bc){
-                        const inp=document.querySelector('input[name="billing_cycle"]');
-                        if (inp) bc=inp.value||'';
+                    // 2026-12-09 实测：服务端逐个校验缺参（先 billing_cycle，
+                    // 后 payment_gateway）。优先用页面真实续期表单的所有字段，
+                    // 网关值按下拉框选项 → 常见免费网关候选依次试
+                    const form=document.querySelector('form[action*="renew"]');
+                    const base={};
+                    if (form){ try{ new FormData(form).forEach((v,k)=>{ if(!base[k]) base[k]=v; }); }catch(e){} }
+                    const selVal=n=>{const s=document.querySelector(`select[name="${n}"]`);
+                        return s?(s.value||s.options?.[s.selectedIndex]?.value||''):''};
+                    if (!base.billing_cycle) base.billing_cycle=selVal('billing_cycle')||'monthly';
+                    const gateways=[];
+                    const gwSel=document.querySelector('select[name="payment_gateway"]');
+                    if (gwSel) for(const o of gwSel.options){ if(o.value) gateways.push(o.value); }
+                    const gwInp=document.querySelector('input[name="payment_gateway"]');
+                    if (gwInp && gwInp.value) gateways.push(gwInp.value);
+                    for(const g of ['free','credit','stripe','paypal'])
+                        if(!gateways.includes(g)) gateways.push(g);
+                    let last=null;
+                    for(const gw of gateways){
+                        const body={...base, payment_gateway:gw};
+                        const r=await fetch(`/services/${sid}/renew`,{method:'POST',credentials:'include',
+                            headers:{'Content-Type':'application/json','X-CSRF-TOKEN':csrf,
+                                     'X-Requested-With':'XMLHttpRequest',Accept:'application/json'},
+                            body:JSON.stringify(body)});
+                        const b=await r.text();
+                        last={status:r.status, body:b.slice(0,600), sent:{billing_cycle:body.billing_cycle, payment_gateway:gw}};
+                        if (r.status===200) break;
+                        // 业务错误（如 free_renew_too_early）不是缺参，不换网关重试
+                        if (r.status===422 && !/field is required/.test(b)) break;
                     }
-                    if (!bc){
-                        const form=document.querySelector('form[action*="renew"]');
-                        if (form) bc=new FormData(form).get('billing_cycle')||'';
-                    }
-                    if (!bc) bc='monthly';
-                    const r=await fetch(`/services/${sid}/renew`,{method:'POST',credentials:'include',
-                        headers:{'Content-Type':'application/json','X-CSRF-TOKEN':csrf,
-                                 'X-Requested-With':'XMLHttpRequest',Accept:'application/json'},
-                        body:JSON.stringify({billing_cycle:bc})});
-                    let b=await r.text();
-                    return {status:r.status, body:b.slice(0,600), billing_cycle:bc};
+                    return last;
                 }""", SERVICE_ID)
-            log("renew 响应:", json.dumps(res, ensure_ascii=False)[:400])
+            log("renew 响应:", json.dumps(res, ensure_ascii=False)[:500])
 
             status = res["status"]
             body = res["body"]
-            if status == 422 and "billing cycle" in body.lower():
-                # 带了 billing_cycle 仍 422 → dump 真实表单结构，明天窗口内照着改
+            if status == 422 and "field is required" in body.lower():
+                # 还有缺参 → dump 真实表单结构，照着补
                 diag = page.evaluate(
                     """()=>{const f=document.querySelector('form[action*="renew"]');
-                        const s=document.querySelector('select[name="billing_cycle"]');
-                        return JSON.stringify({form:f?f.outerHTML.slice(0,600):null,
-                            options:s?[...s.options].map(o=>o.value):null});}""")
-                log("billing_cycle 诊断:", diag)
+                        const opts=s=>s?[...s.options].map(o=>o.value):null;
+                        return JSON.stringify({form:f?f.outerHTML.slice(0,800):null,
+                            billing_cycle:opts(document.querySelector('select[name="billing_cycle"]')),
+                            payment_gateway:opts(document.querySelector('select[name="payment_gateway"]'))});}""")
+                log("缺参诊断:", diag)
             if status == 422 and "free_renew_too_early" in body:
                 unlock = ""
                 try:
@@ -325,7 +335,7 @@ def run_flow(proxy_str, tag):
                     pass
                 log(f"::notice::未到续期窗口（到期前24h才可续），unlock_at={unlock} —— 今天跳过")
                 return 0
-            if status == 200 and '"success":true' in body.replace(" ", ""):
+            if status == 200:
                 time.sleep(3)
                 page.reload(wait_until="domcontentloaded")
                 solve_cf(page, 20)
