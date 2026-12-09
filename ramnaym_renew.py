@@ -186,7 +186,7 @@ def sponsored_pass(page,attempt):
                     iframeN:w?w.querySelectorAll('iframe').length:0,
                     token:i?!!i.value:false,disabled:b?b.disabled:null,
                     tsApi:typeof window.turnstile,
-                    iframes:[...document.querySelectorAll('iframe')].map(f=>f.src.slice(0,60)).slice(0,6)}""")
+                    iframes:[...document.querySelectorAll('iframe')].map(f=>f.src.slice(0,60)).slice(0,6)}}""")
         except Exception as e:
             if type(e).__name__ not in err_seen:
                 err_seen.add(type(e).__name__)
