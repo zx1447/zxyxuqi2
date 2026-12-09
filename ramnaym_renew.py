@@ -175,27 +175,47 @@ def sponsored_pass(page,attempt):
     #    #renewVerification（invisible 型自动出 token，visible 型要点复选框））
     if not fclick(sponsor.locator('#continueMain'),'continueMain'):
         sponsor.evaluate("()=>{const e=document.querySelector('#continueMain'); if(e) e.click();}")
-    token_ok=False;last_click=0.0;deadline2=time.time()+90
+    token_ok=False;last_click=0.0;deadline2=time.time()+120;last_key=''
     while time.time()<deadline2 and not token_ok:
         try:
             st=sponsor.evaluate("""()=>{const s=document.getElementById('renewStatus');
                 const w=document.getElementById('renewVerification');
                 const i=w?w.querySelector('input[name="cf-turnstile-response"]'):null;
                 const b=document.getElementById('closeInter');
-                return {status:s?s.textContent:'',hasWidget:!!w,token:i?!!i.value:false,
-                        btnDisabled:b?b.disabled:null}}""")
+                return {status:s?s.textContent.slice(0,60):'',hasWidget:!!w,
+                    iframeN:w?w.querySelectorAll('iframe').length:0,
+                    token:i?!!i.value:false,disabled:b?b.disabled:null,
+                    tsApi:typeof window.turnstile}""")
         except Exception:
             st=None
         if st:
-            if st.get('token') or 'ready' in (st.get('status') or '').lower() or st.get('btnDisabled') is False:
+            key=str({k:v for k,v in st.items() if k!='status'})
+            if key!=last_key:
+                print('token 等待状态:',json.dumps(st,ensure_ascii=False),flush=True)
+                last_key=key
+            if st.get('token') or st.get('disabled') is False:
                 token_ok=True;break
-            if st.get('hasWidget') and time.time()-last_click>8:
+            # 竞态自愈：onload 早于 interstitial 触发时页面不会重渲染 widget
+            if st.get('tsApi')=='object' and st.get('hasWidget') and not st.get('iframeN') and time.time()-last_click>6:
+                try:
+                    r=sponsor.evaluate("""()=>{try{
+                        if (typeof renderRenewWidget==='function'){renderRenewWidget();return 'called'}
+                        if (typeof window.onRamnaymTurnstileLoad==='function'){window.onRamnaymTurnstileLoad();return 'onload'}
+                        return 'no-fn'}catch(e){return 'err:'+String(e).slice(0,60)}}""")
+                    print('补渲染 widget:',r,flush=True)
+                except Exception as e:
+                    print('补渲染异常:',type(e).__name__,flush=True)
+                last_click=time.time()
+            if st.get('hasWidget') and st.get('iframeN') and time.time()-last_click>8:
                 try:
                     tb=sponsor.locator('#renewVerification iframe, #renewVerification [class*="turnstile"]').first.bounding_box()
                     if tb and tb.get('height',0)>20:
                         sponsor.mouse.click(tb['x']+30,tb['y']+tb['height']/2)
                         print(f"已点 interstitial Turnstile 复选框 @({tb['x']+30:.0f},{tb['y']+tb['height']/2:.0f})",flush=True)
-                except Exception:pass
+                    else:
+                        print('widget iframe bbox 异常:',tb,flush=True)
+                except Exception as e:
+                    print('widget 点击异常:',type(e).__name__,flush=True)
                 last_click=time.time()
         time.sleep(3)
     if not token_ok:
