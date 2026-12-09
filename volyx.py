@@ -43,16 +43,30 @@ class Client:
 
     def request(self, path, data=None):
         body = json.dumps(data).encode() if data is not None else None
-        req = urllib.request.Request(BASE + path, data=body, headers={'Accept': 'application/json', 'Content-Type': 'application/json', 'Origin': BASE, 'Referer': BASE + '/afk', 'User-Agent': 'Mozilla/5.0'})
-        try:
-            with self.opener.open(req, timeout=25) as res:
-                result = json.loads(res.read())
-        except urllib.error.HTTPError as e:
-            # Do not print error bodies: they may contain personal data or challenges.
-            raise RuntimeError(f'{path}: HTTP {e.code}') from None
-        if not isinstance(result, dict):
-            raise ValueError('unexpected response')
-        return result
+        last = None
+        for attempt in range(3):
+            req = urllib.request.Request(BASE + path, data=body, headers={'Accept': 'application/json', 'Content-Type': 'application/json', 'Origin': BASE, 'Referer': BASE + '/afk', 'User-Agent': 'Mozilla/5.0'})
+            try:
+                with self.opener.open(req, timeout=40) as res:
+                    result = json.loads(res.read())
+                if not isinstance(result, dict):
+                    raise ValueError('unexpected response')
+                return result
+            except urllib.error.HTTPError as e:
+                # Do not print error bodies: they may contain personal data or challenges.
+                # 5xx/429 are server-side blips (seen: 502 on login, 2026-12-08); retry them.
+                if e.code in (408, 429, 500, 502, 503, 504) and attempt < 2:
+                    last = RuntimeError(f'{path}: HTTP {e.code}')
+                    time.sleep(10 * (attempt + 1))
+                    continue
+                raise RuntimeError(f'{path}: HTTP {e.code}') from None
+            except (urllib.error.URLError, TimeoutError, OSError) as e:
+                # Transient network failure (seen: read timeout at AFK tick 157/180,
+                # 2026-12-08). Retry; never let one blip kill a multi-hour AFK run.
+                last = e
+                if attempt < 2:
+                    time.sleep(10 * (attempt + 1))
+        raise RuntimeError(f'{path}: failed after retries: {type(last).__name__}') from last
 
     def user(self):
         obj = self.request('/api/auth/me').get('user')
