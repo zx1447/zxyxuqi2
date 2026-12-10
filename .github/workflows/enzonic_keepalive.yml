@@ -24,4 +24,5 @@ jobs:
       - name: Touch all servers (5-day keepalive)
         env:
           ENZONIC_API_KEY: ${{ secrets.ENZONIC_API_KEY }}
+          ENZONIC_COOKIE: ${{ secrets.ENZONIC_COOKIE }}
         run: python -u enzonic_keepalive.py
