@@ -11,7 +11,7 @@ concurrency:
 jobs:
   renew:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -20,11 +20,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Install browser dependencies
+
+      - name: 安装 Camoufox（反指纹浏览器，12-09 起赞助页加 Turnstile）
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          python -m pip install 'playwright==1.56.0'
-          python -m playwright install --with-deps chromium
-          sudo apt-get install -y xvfb xauth
+          python -m pip install --quiet 'camoufox[geoip]'
+          python -m camoufox fetch
+
       - name: Run simulated tests
         run: |
           if ! python -m unittest -q test_ramnaym.py > /tmp/ramnaym-tests.log 2>&1; then
@@ -32,8 +35,48 @@ jobs:
             exit 1
           fi
           echo '5 simulated tests passed.'
+
+      # 12-09 实证：数据中心 IP + 裸 Chromium 过不了 blitz-ly 的交互式
+      # Turnstile（20+ 次坐标点击 token 永远不来）→ 复用 balkanpro 的
+      # 家宽出口（同一批订阅 secret），camoufox+家宽组合已实证可过 CF/Turnstile
+      - name: 家宽 xray 代理（复用 balkanpro 订阅）
+        env:
+          BALKANPRO_SUBSCRIPTION_URL: ${{ secrets.BALKANPRO_SUBSCRIPTION_URL }}
+          BLINKY_VLESS_URL: ${{ secrets.BLINKY_VLESS_URL }}
+          BLINKY_SUBSCRIPTION_URL: ${{ secrets.BLINKY_SUBSCRIPTION_URL }}
+          AFK_SUBSCRIPTION_URL: ${{ secrets.AFK_SUBSCRIPTION_URL }}
+        run: |
+          export PROXY_SOURCES="$BALKANPRO_SUBSCRIPTION_URL,$BLINKY_VLESS_URL,$BLINKY_SUBSCRIPTION_URL,$AFK_SUBSCRIPTION_URL"
+          export PROXY_PICK=''
+          export PROXY_PORT=17890
+          export PROXY_OUT=/tmp/home-proxy.json
+          if ! python3 proxy_builder.py; then
+            echo "::warning::家宽节点解析失败，降级直连"
+            echo "HOME_PROXY=" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          curl -fsSL -o /tmp/xray.zip https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-64.zip
+          echo 'b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82  /tmp/xray.zip' | sha256sum -c -
+          unzip -qo /tmp/xray.zip xray -d /tmp/xray && chmod +x /tmp/xray/xray
+          /tmp/xray/xray run -test -config /tmp/home-proxy.json >/dev/null
+          nohup /tmp/xray/xray run -config /tmp/home-proxy.json >/tmp/xray.log 2>&1 &
+          ok=0
+          for i in $(seq 1 12); do
+            if curl -fsS --max-time 8 -x http://127.0.0.1:17890 https://www.cloudflare.com/cdn-cgi/trace >/dev/null; then ok=1; break; fi
+            sleep 1
+          done
+          if [ "$ok" = "1" ]; then
+            echo "HOME_PROXY=socks5://127.0.0.1:17891" >> "$GITHUB_ENV"
+            echo "=== 家宽出口 IP ==="
+            curl -fsS --max-time 10 -x http://127.0.0.1:17890 https://www.cloudflare.com/cdn-cgi/trace | grep -E '^(ip|loc|warp)=' || true
+            echo "家宽代理连通 ✓"
+          else
+            echo "::warning::家宽代理未连通，降级直连"
+            echo "HOME_PROXY=" >> "$GITHUB_ENV"
+          fi
+
       - name: Follow renewal flow and check power
         env:
           RAMNAYM_USERNAME: ${{ secrets.RAMNAYM_USERNAME }}
           RAMNAYM_PASSWORD: ${{ secrets.RAMNAYM_PASSWORD }}
-        run: xvfb-run -a python ramnaym_renew.py
+        run: python ramnaym_renew.py
