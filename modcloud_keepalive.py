@@ -6,7 +6,7 @@
   - customToken 经 Firebase identitytoolkit signInWithCustomToken 换 ID token（1h）
   - GET  /tier → {tier, expiresAt, slotUid, ...}（免费档剩余时长）
   - POST /renew-free → 200 续期成功（+24h）；400 EARLY_RENEWAL_BLOCKED = 剩余>2h 未解锁，
-    正常跳过；429 = 限流，跳过下次再试
+    正常跳过；429 = 限流，明确报错
   - 全 HTTP 纯协议，无浏览器、无依赖
 """
 import json
@@ -64,25 +64,86 @@ def req(url, method="GET", body=None, token=None, retries=3, slot_uid=None):
     raise last
 
 
-def check_status(token, slot_uid):
-    if not slot_uid:
-        log("::error::没有取得槽位 ID，无法检查应用状态")
-        return False
+def read_status(token, slot_uid):
     try:
         code, data = req(f"{API}/status", token=token, slot_uid=slot_uid)
     except Exception as e:
         log(f"::error::应用状态读取失败: {type(e).__name__}")
-        return False
+        return None
     if code != 200 or not isinstance(data, dict) or not isinstance(data.get("status"), str):
         log(f"::error::应用状态不可确认（HTTP {code}）")
+        return None
+    log(f"应用状态: {data['status']}")
+    return data
+
+
+def wait_for_running(token, slot_uid, timeout=120, interval=10):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        time.sleep(interval)
+        data = read_status(token, slot_uid)
+        if data is None:
+            return False
+        state = data['status'].lower()
+        if state == 'running':
+            log("应用已运行（状态接口确认）")
+            return True
+        if state in ('purged', 'deleted', 'error', 'failed'):
+            log(f"::error::应用未能启动，状态={state}")
+            return False
+    log("::error::等待启动超时，未确认 running")
+    return False
+
+
+def check_status(token, slot_uid):
+    if not slot_uid:
+        log("::error::没有取得槽位 ID，无法检查应用状态")
         return False
-    status = data["status"]
-    log(f"应用状态: {status}")
-    if status.lower() == "running":
+    data = read_status(token, slot_uid)
+    if data is None:
+        return False
+    status = data['status'].lower()
+    if status == 'running':
         log("应用已运行（状态接口确认）")
         return True
-    log("::warning::应用未确认运行；仅检查状态，不启动或修改项目")
-    return False
+    if status in ('starting', 'building', 'queued', 'waiting'):
+        log("应用正在启动或排队，不重复发送启动请求")
+        return wait_for_running(token, slot_uid)
+    if status not in ('idle', 'stopped', 'offline', 'sleeping'):
+        log(f"::error::未知或不安全的应用状态 {status}，不启动")
+        return False
+    # Never create or redeploy an empty or previously purged project.
+    try:
+        code, contents = req(f"{API}/files", token=token, slot_uid=slot_uid)
+    except Exception as e:
+        log(f"::error::无法检查项目文件: {type(e).__name__}")
+        return False
+    files = contents if isinstance(contents, list) else contents.get('files') if isinstance(contents, dict) else None
+    if code != 200 or not isinstance(files, list) or not files:
+        log(f"::error::项目文件不可确认或为空（HTTP {code}），不启动")
+        return False
+    payload = {'command': data.get('startCommand') or 'auto',
+               'buildCommand': data.get('buildCommand') or None,
+               'runtime': data.get('savedRuntime') or 'auto'}
+    log(f"检测到 {len(files)} 个项目条目，尝试启动现有应用")
+    try:
+        code, result = req(f"{API}/start", "POST", payload, token=token, slot_uid=slot_uid)
+    except Exception as e:
+        # One POST only: an ambiguous response must not create duplicate operations.
+        log(f"::error::启动请求结果不明: {type(e).__name__}；复查状态，不重试 POST")
+        return wait_for_running(token, slot_uid)
+    if not 200 <= code < 300 or not isinstance(result, dict):
+        detail = result.get('code') if isinstance(result, dict) else None
+        log(f"::error::启动被拒 HTTP {code} code={detail}")
+        return False
+    if result.get('success') is False:
+        log(f"::error::站点报告启动失败 code={result.get('code')}")
+        return False
+    if result.get('queued'):
+        log("启动请求排队中，继续检查运行状态")
+    else:
+        log("启动请求已受理，继续检查运行状态")
+    return wait_for_running(token, slot_uid)
 
 
 def parse_date(value):
@@ -134,7 +195,7 @@ def main():
             log(f"::error::续期失败或结果未知 HTTP {code} code={result.get('code')}")
     except Exception as e:
         log(f"::error::续期失败或结果未知: {type(e).__name__}")
-    # Check even if the renewal was skipped or failed.
+    # Check/start even if the renewal was skipped or failed.
     status_ok = check_status(idt, slot)
     return 0 if renewal_ok and status_ok else 1
 
