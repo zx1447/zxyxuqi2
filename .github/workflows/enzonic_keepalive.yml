@@ -1,0 +1,27 @@
+name: Enzonic Keepalive
+# 每 5 天 touch 一遍所有服务器（用户要求：每过 5 天登录保活）。
+# GitHub cron 不支持"每 N 天"，用 */5 day-of-month 近似（1,6,11,16,21,26,31 号）。
+on:
+  schedule:
+    - cron: '0 6 */5 * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: enzonic-keepalive
+  cancel-in-progress: false
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: enzonic
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Touch all servers (5-day keepalive)
+        env:
+          ENZONIC_API_KEY: ${{ secrets.ENZONIC_API_KEY }}
+        run: python -u enzonic_keepalive.py
