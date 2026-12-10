@@ -1,3 +1,3 @@
 # MCWorldHost
 
-Independent MCWorldHost code. Daily uses .github/scripts; other existing jobs use the preserved .github/legacy variants. Workflows live in main. AFK is paused.
+Independent MCWorldHost code; workflows live in main. AFK and daily coin claim tasks were removed. Ad-based +24h extension remains enabled and must be verified against actual expiry. Historical coin-based renewal remains disabled.
