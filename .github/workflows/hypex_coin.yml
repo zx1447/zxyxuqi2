@@ -1,0 +1,31 @@
+name: HypeX Cloud Free Coins
+on:
+  schedule:
+    - cron: '16 18 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: hypex-coin
+  cancel-in-progress: false
+jobs:
+  claim:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: hypex
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install and test
+        run: |
+          python -m pip install 'requests==2.32.5'
+          python -m unittest -v
+      - name: Collect and verify free coins
+        env:
+          HYPEX_EMAIL: ${{ secrets.HYPEX_EMAIL }}
+          HYPEX_PASSWORD: ${{ secrets.HYPEX_PASSWORD }}
+          HYPEX_MAX_CLAIMS: '10'
+        run: python coin.py
