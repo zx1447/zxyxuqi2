@@ -3,7 +3,8 @@
 import os,sys,time,json
 from datetime import datetime,timezone
 from urllib.parse import urlparse
-from playwright.sync_api import sync_playwright,TimeoutError as BrowserTimeout
+from playwright.sync_api import TimeoutError as BrowserTimeout
+from camoufox.sync_api import Camoufox
 
 BASE='https://ramnaymcloud.com'
 PROJECT=2214
@@ -314,23 +315,43 @@ def ensure_running(page):
     raise RuntimeError('Running state not verified')
 
 
-def main():
+def run_flow(proxy_str,tag):
+    """跑一遍完整流程。0=成功；1=有环节失败。camoufox 反指纹 +
+    家宽代理（blitz-ly 的 Turnstile 12-09 实证：数据中心 IP + 裸
+    Chromium 20+ 次坐标点击 token 永远不来，balkanpro 同款组合可过）。"""
+    print(f"=== {tag} 模式 ===",flush=True)
     errors=[]
-    with sync_playwright() as w:
-        browser=w.chromium.launch(headless=False,args=['--no-sandbox'])
-        context=browser.new_context();page=context.new_page()
-        try:
-            login(page)
-            for label,fn in [('renewal',renew),('power',ensure_running)]:
-                try:fn(page)
-                except Exception as e:
-                    # Browser errors can include the one-time redirect URL; never print them.
-                    message=str(e) if isinstance(e,RuntimeError) else type(e).__name__
-                    print('FAILED',label,message,flush=True);errors.append(label)
-        finally:
-            context.close();browser.close()
+    proxy={"server":proxy_str} if proxy_str else None
+    try:
+        with Camoufox(headless=True,humanize=True,proxy=proxy,geoip=bool(proxy)) as browser:
+            ctx=browser.new_context(viewport={"width":1366,"height":900},locale="en-US")
+            page=ctx.new_page()
+            try:
+                login(page)
+                for label,fn in [('renewal',renew),('power',ensure_running)]:
+                    try:fn(page)
+                    except Exception as e:
+                        # Browser errors can include the one-time redirect URL; never print them.
+                        message=str(e) if isinstance(e,RuntimeError) else type(e).__name__
+                        print('FAILED',label,message,flush=True);errors.append(label)
+            finally:
+                ctx.close()
+    except Exception as e:
+        print(f'浏览器/隧道异常（{tag}）:',type(e).__name__,str(e)[:120],flush=True)
+        return 2
     if errors:print('FAILED verification:',','.join(errors),flush=True);return 1
     print('Verified renewal and panel running state.',flush=True);return 0
+
+
+def main():
+    home=os.environ.get('HOME_PROXY','').strip()
+    if home:
+        rc=run_flow(home,'家宽')
+        if rc==0:return 0
+        print('家宽模式未成功，降级直连…',flush=True)
+    else:
+        print('HOME_PROXY 未设置，直接直连模式',flush=True)
+    return run_flow(None,'直连')
 
 if __name__=='__main__':
     try:sys.exit(main())
