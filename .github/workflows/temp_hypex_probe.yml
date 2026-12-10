@@ -1,0 +1,33 @@
+name: HypeX account diagnostic
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Inspect login step safely
+        env:
+          HYPEX_EMAIL: ${{ secrets.HYPEX_EMAIL }}
+        run: |
+          python - <<'PYCODE'
+          import os, requests
+          from html.parser import HTMLParser
+          class Forms(HTMLParser):
+              def __init__(self): super().__init__(); self.forms=[]; self.cur=None
+              def handle_starttag(self,tag,attrs):
+                  a=dict(attrs)
+                  if tag=='form': self.cur={'action':a.get('action'),'method':a.get('method'),'inputs':[]};self.forms.append(self.cur)
+                  if tag=='input' and self.cur is not None:
+                      self.cur['inputs'].append({k:a.get(k) for k in ('name','type','value') if k in a})
+              def handle_endtag(self,tag):
+                  if tag=='form':self.cur=None
+          s=requests.Session();s.headers['User-Agent']='Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';base='https://www.nova-x.store/';r=s.get(base+'login',timeout=30);r.raise_for_status();p=Forms();p.feed(r.text)
+          f=next(x for x in p.forms if any(z.get('name')=='email' for z in x['inputs']));print('initial form action',f['action'],'method',f['method'],'field names',[(z.get('name'),z.get('type')) for z in f['inputs']]);hidden={z['name']:z.get('value','') for z in f['inputs'] if z.get('type')=='hidden' and z.get('name')};print('hidden field names',list(hidden),'action value',hidden.get('action'))
+          if hidden.get('action') not in ('check_email',): print('Unexpected action; no submission');raise SystemExit(1)
+          r=s.post(base+'login.php',data={**hidden,'email':os.environ['HYPEX_EMAIL']},timeout=30);print('email step status',r.status_code,'url path',requests.utils.urlparse(r.url).path);p=Forms();p.feed(r.text)
+          for f in p.forms:
+              print('form action',f['action'],'method',f['method'],'fields',[(z.get('name'),z.get('type')) for z in f['inputs']], 'action values',[z.get('value') for z in f['inputs'] if z.get('name')=='action'])
+          print('captcha indicators',[(x,x.lower() in r.text.lower()) for x in ('turnstile','recaptcha','hcaptcha')])
+          PYCODE
