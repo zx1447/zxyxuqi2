@@ -1,7 +1,7 @@
 name: HypeX Cloud Free Coins
 on:
   schedule:
-    - cron: '16 18 * * *'
+    - cron: '16 0,6,12,18 * * *'
   workflow_dispatch:
 permissions:
   contents: read
@@ -27,5 +27,4 @@ jobs:
         env:
           HYPEX_EMAIL: ${{ secrets.HYPEX_EMAIL }}
           HYPEX_PASSWORD: ${{ secrets.HYPEX_PASSWORD }}
-          HYPEX_MAX_CLAIMS: '10'
         run: python coin.py
