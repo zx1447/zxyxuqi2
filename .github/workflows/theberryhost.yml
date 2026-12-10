@@ -1,0 +1,29 @@
+name: TheBerryHost daily and server checks
+on:
+  schedule:
+    - cron: '22 2 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: theberryhost
+  cancel-in-progress: false
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: theberryhost
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies and test
+        run: |
+          python -m pip install --quiet 'requests==2.32.5'
+          python -m unittest -v
+      - name: Claim and check due tasks
+        env:
+          THEBERRYHOST_API_KEY: ${{ secrets.THEBERRYHOST_API_KEY }}
+        run: python theberry.py
