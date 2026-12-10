@@ -34,6 +34,11 @@ jobs:
           r=s.post(base+'login.php',data={'action':'check_email','email':os.environ['HYPEX_EMAIL']},timeout=30);p=Parse();p.feed(r.text)
           if not any(('action','hidden','login_password') in x['fields'] for x in p.forms):raise SystemExit('Login password form absent; stop')
           r=s.post(base+'login.php',data={'action':'login_password','password':os.environ['HYPEX_PASSWORD']},timeout=30);print('LOGIN status',r.status_code,'path',urlparse(r.url).path)
+          p=Parse();p.feed(r.text)
+          for line in p.text:
+           line=line.replace(os.environ['HYPEX_EMAIL'],'[redacted]').replace(os.environ['HYPEX_PASSWORD'],'[redacted]')
+           if len(line)<200:print('LOGIN_TEXT',line)
+          for f in p.forms:print('LOGIN_FORM',f)
           r=s.get(base+'dashboard',timeout=30);print('DASHBOARD status',r.status_code,'path',urlparse(r.url).path)
           p=Parse();p.feed(r.text)
           if 'login' in urlparse(r.url).path:print('Not authenticated; stop');raise SystemExit(1)
