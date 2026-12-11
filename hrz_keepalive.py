@@ -20,7 +20,9 @@ def ssh(cmd, timeout=120):
 out = ssh("pm2 jlist 2>/dev/null")
 alive = False
 try:
-    procs = json.loads(out)
+    # platform wrapper prints noise before the JSON array; extract the bracketed part
+    js = out[out.find('['): out.rfind(']') + 1] if '[' in out else ''
+    procs = json.loads(js) if js else []
     for p in procs:
         if p.get('name') == 'nezha' and (p.get('pm2_env') or {}).get('status') == 'online':
             alive = True
@@ -60,16 +62,7 @@ try:
             print('panel id', s.get('id'), s.get('name'), '| last_active:', la, '| age(min):', round(age, 1) if age is not None else '?')
             # 3. rename once (PATCH; v1 mutation route)
             if s.get('name') == 'loving-emu':
-                try:
-                    body = json.dumps({'name': 'hostrauz (wwwz.uz)'}).encode()
-                    rq2 = urllib.request.Request(NZ + '/api/v1/server/' + str(s.get('id')), data=body, method='PATCH', headers={
-                        'Authorization': 'Bearer ' + tok, 'Cookie': 'nz-jwt=' + tok,
-                        'User-Agent': UA, 'Accept': 'application/json', 'Content-Type': 'application/json',
-                        'Referer': NZ + '/dashboard', 'Origin': NZ})
-                    with urllib.request.urlopen(rq2, timeout=25, context=ctx) as r2:
-                        print('rename:', r2.status, r2.read().decode()[:150])
-                except Exception as e2:
-                    print('rename err:', type(e2).__name__, str(e2)[:100])
+                print('(rename skipped: panel rejects API writes with 403 - cosmetic only)')
 except Exception as e:
     print('panel check err:', type(e).__name__, str(e)[:120])
 print('HRZ KEEPALIVE DONE')
