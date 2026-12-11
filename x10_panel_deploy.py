@@ -1,49 +1,25 @@
 #!/usr/bin/env python3
-"""x10 panel deploy: FTP upload nezha_panel_full.php (LD_PRELOAD bypass panel,
-works with exec-family disabled), remove dead nz_start.php, then drive the
-panel over HTTP: set_uuid (pin panel id57 uuid) -> download agent ->
-prepare bypass.so -> test -> start -> status."""
-import io, os, re, sys, time, urllib.request, socket
-socket.setdefaulttimeout(40)
+"""x10 panel deploy v3: upload the 161KB panel via DA file-manager multipart
+(FTP mangles big files to 0 bytes), verify via err_probe size, then drive the
+panel: init -> set_uuid -> download -> prepare_bypass -> test -> start -> status.
+All through playwright sessions (DA 2222 JS challenge + LiteSpeed challenge)."""
+import os, re, time
 
 USER = os.environ['DA_USER']; PASS = os.environ['DA_PASS']
-PANEL_URL = 'http://maikeyy.x10.mx/nezha_panel_full.php'
 UUID = '1cf35238-5797-4015-d139-a35c652e1eda'
+PANEL_URL = 'http://maikeyy.x10.mx/nezha_panel_full.php'
+SITE = 'http://maikeyy.x10.mx/'
 PHP_SRC = '/home/runner/work/zxyxuqi2/zxyxuqi2/nezha_panel_full.php'
-PUB = 'domains/maikeyy.x10.mx/public_html'
-
-from ftplib import FTP
-
-def ftp_go():
-    f = FTP(); f.connect('x14.x10hosting.com', 21, timeout=25)
-    f.login(USER, PASS)
-    try: f.prot_p()
-    except Exception: pass
-    return f
-
-ERR_PROBE = b'''<?php
-ini_set('display_errors', '1'); error_reporting(E_ALL);
-echo "P1_top size=" . filesize(__DIR__ . '/nezha_panel_full.php') . "\n";
-require __DIR__ . '/nezha_panel_full.php';
-echo "P2_after_require\n";
-echo "uuid=" . (isset($NZ_UUID) ? $NZ_UUID : 'UNSET') . " | func_ensureInitFiles=" . var_export(function_exists('ensureInitFiles'), true) . "\n";
-echo "P3_done\n";
-'''
-try:
-    f = ftp_go()
-    f.storbinary('STOR ' + PUB + '/nezha_panel_full.php', open(PHP_SRC, 'rb'))
-    print('panel uploaded (ftp ok)')
-    f.storbinary('STOR ' + PUB + '/err_probe.php', io.BytesIO(ERR_PROBE))
-    print('err_probe uploaded')
-    try: f.delete(PUB + '/nz_start.php'); print('nz_start.php removed')
-    except Exception as e: print('rm nz_start.php:', str(e)[:60])
-    try: f.delete(PUB + '/nz_test.php'); print('nz_test.php removed')
-    except Exception as e: print('rm nz_test.php:', str(e)[:60])
-    f.quit()
-except Exception as e:
-    print('FTP skipped (panel already uploaded last run):', type(e).__name__, str(e)[:80])
-
 UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36'
+
+ERR_PROBE = '''<?php
+ini_set('display_errors', '1'); error_reporting(E_ALL);
+echo "P1_top size=" . filesize(__DIR__ . '/nezha_panel_full.php') . "\\n";
+require __DIR__ . '/nezha_panel_full.php';
+echo "P2_after_require\\n";
+echo "uuid=" . (isset($NZ_UUID) ? $NZ_UUID : 'UNSET') . " | func_ensureInitFiles=" . var_export(function_exists('ensureInitFiles'), true) . "\\n";
+echo "P3_done\\n";
+'''
 
 from playwright.sync_api import sync_playwright
 
@@ -55,35 +31,79 @@ def text_of(pg):
 
 with sync_playwright() as pw:
     b = pw.chromium.launch(args=['--no-sandbox'])
+
+    # ============ 1. DA session: upload panel + err_probe via file manager ============
+    da = b.new_context(user_agent=UA)
+    pg = da.new_page()
+    try:
+        pg.goto('https://x14.x10hosting.com:2222/evo/login', wait_until='domcontentloaded', timeout=45000)
+    except Exception as e:
+        print('da goto err:', e)
+    pg.wait_for_timeout(9000)
+    pg.fill('input[name=username]', USER)
+    pg.fill('input[name=password]', PASS)
+    pg.locator('button[type=submit]').first.click()
+    pg.wait_for_timeout(10000)
+    print('DA logged in ->', pg.title())
+
+    php_text = open(PHP_SRC, 'r', encoding='utf-8').read()
+    print('local php chars:', len(php_text))
+
+    for fname, content in (
+        ('nezha_panel_full.php', php_text),
+        ('err_probe.php', ERR_PROBE),
+    ):
+        for p_try in ('/domains/maikeyy.x10.mx/public_html', 'domains/maikeyy.x10.mx/public_html'):
+            r = pg.evaluate("""async a => {
+                const fd = new FormData();
+                fd.append('action', 'upload');
+                fd.append('path', a.path);
+                fd.append('overwrite', 'yes');
+                fd.append('file1', new File([a.content], a.name, {type: 'application/octet-stream'}));
+                const r = await fetch('/CMD_FILE_MANAGER', {method: 'POST', body: fd, credentials: 'same-origin'});
+                return (await r.text()).slice(0, 300);
+            }""", {'path': p_try, 'name': fname, 'content': content})
+            print(f'FM upload {fname} path={p_try!r}:', str(r)[:200])
+            if 'error' not in str(r)[:60].lower() and str(r).strip():
+                break
+    da.close()
+
+    # ============ 2. site session: verify + drive the panel ============
     ctx = b.new_context(user_agent=UA)
     pg = ctx.new_page()
-    pg.goto('http://maikeyy.x10.mx/', wait_until='domcontentloaded', timeout=60000)
-    pg.wait_for_timeout(14000)  # pass LiteSpeed JS challenge
+    pg.goto(SITE, wait_until='domcontentloaded', timeout=60000)
+    pg.wait_for_timeout(14000)
 
     def visit(u, timeout=300000, settle=8000):
         r = pg.goto(u, wait_until='domcontentloaded', timeout=timeout)
         pg.wait_for_timeout(settle)
         t = text_of(pg)
-        if 'One moment, please' in t:  # challenge: wait for auto-reload
+        if 'One moment, please' in t:
             pg.wait_for_timeout(15000)
             t = text_of(pg)
-        head = f'[status={r.status if r else "?"}] '
-        return head + t[:900]
+        return f'[status={r.status if r else "?"}] ' + t[:800]
 
-    # FTP file size check
-    try:
-        f9 = ftp_go()
-        print('remote file sizes:', end=' ')
-        sizes = []
-        f9.retrlines('LIST ' + PUB, sizes.append)
-        print(' | '.join(l.split()[0:5] and l[:110] for l in sizes if 'nezha_panel' in l or 'err_probe' in l))
-        f9.quit()
-    except Exception as e:
-        print('ftp size check failed:', str(e)[:80])
-
-    print('--- err_probe (runtime errors visible) ---')
-    print(visit('http://maikeyy.x10.mx/err_probe.php'))
-    print('--- direct panel ---')
+    print('--- err_probe ---')
+    print(visit(SITE + 'err_probe.php'))
+    print('--- init ---')
     print(visit(PANEL_URL))
+    time.sleep(4)
+    print('--- set_uuid ---')
+    print(visit(PANEL_URL + '?action=set_uuid&uuid=' + UUID))
+    time.sleep(4)
+    print('--- download agent ---')
+    print(visit(PANEL_URL + '?action=download'))
+    time.sleep(4)
+    print('--- prepare bypass ---')
+    print(visit(PANEL_URL + '?action=prepare_bypass'))
+    time.sleep(4)
+    print('--- test bypass ---')
+    print(visit(PANEL_URL + '?action=test_bypass'))
+    time.sleep(4)
+    print('--- start ---')
+    print(visit(PANEL_URL + '?action=start'))
+    time.sleep(10)
+    print('--- status ---')
+    print(visit(PANEL_URL + '?action=status'))
     b.close()
-print('PANEL DIAG DONE')
+print('PANEL DEPLOY DONE')
