@@ -1,0 +1,26 @@
+name: HRZ Login Probe
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hrz-probe
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: x10
+
+      - name: Login + dashboard recon
+        env:
+          HRZ_USER: ${{ secrets.HRZ_USER }}
+          HRZ_PASS: ${{ secrets.HRZ_PASS }}
+        run: python3 hrz_login_probe.py
