@@ -102,10 +102,11 @@ with sync_playwright() as p:
     pg.wait_for_timeout(10000)
     print('logged in ->', pg.title())
 
-    cron_cmd = (f"cd {home}/{pub} && (pgrep -f 'nezha-agent -c' >/dev/null 2>&1 "
+    real_home = '/home/' + USER
+cron_cmd = (f"cd {real_home}/domains/{DOM}/public_html && (pgrep -f 'nezha-agent -c' >/dev/null 2>&1 "
                 f"|| nohup ./nezha-agent -c config.yml >> nz_agent.log 2>&1 &) ; true")
     body = {
-        'action': 'create', 'command': cron_cmd,
+        'action': 'modify', 'id': '000', 'command': cron_cmd,
         'minute': '*/20', 'hour': '*', 'dayofmonth': '*', 'month': '*', 'dayofweek': '*',
         'date_created': '', 'json': 'yes', 'prevent_mass_deletion': '1',
     }
