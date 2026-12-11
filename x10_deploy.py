@@ -81,6 +81,73 @@ if not have_agent:
         print('chmod err:', e)
 else:
     print('agent binary already on server')
+
+# --- HTTP/PHP trigger attempt (instant start, independent of cron) ---
+import urllib.request
+SITE = 'http://maikeyy.x10.mx/'
+
+def http_get(u):
+    try:
+        rq = urllib.request.Request(u, headers={'User-Agent': 'Mozilla/5.0'})
+        with urllib.request.urlopen(rq, timeout=25) as r:
+            return r.status, r.read(300).decode('utf-8', 'replace')
+    except Exception as e:
+        return None, f'{type(e).__name__}: {str(e)[:150]}'
+
+st, body = http_get(SITE)
+print('site root:', st, '|', body[:120].replace('\n', ' '))
+
+NZ_PHP = b'''<?php
+// x10 self-heal entry. Idempotent spawn via proc_open (PHP 7.4).
+$dir = __DIR__;
+header('Content-Type: text/plain; charset=utf-8');
+if (!function_exists('proc_open')) { echo "proc_open DISABLED\\n"; exit; }
+$pid = @trim((string)@file_get_contents($dir . '/nz_agent.pid'));
+if ($pid !== '' && ctype_digit($pid)) {
+    $ph = @proc_open('kill -0 ' . $pid . ' 2>/dev/null && echo yes || echo no',
+        [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $dir);
+    if (is_resource($ph)) {
+        $alive = trim(fgets($pipes[1])) === 'yes';
+        proc_close($ph);
+        if ($alive) { echo "ALREADY RUNNING pid={$pid}\\n"; exit; }
+        echo "stale pid {$pid}, respawning...\\n";
+    }
+}
+$cmd = 'cd ' . escapeshellarg($dir)
+     . ' && ./nezha-agent -c config.yml >> nz_agent.log 2>&1 & echo $!';
+$ph = @proc_open('sh -c ' . escapeshellarg($cmd), [1 => ['pipe', 'w']], $pipes, $dir);
+if (!is_resource($ph)) { echo "proc_open FAILED\\n"; exit; }
+$newpid = trim(fgets($pipes[1]));
+fclose($pipes[1]);
+proc_close($ph);
+@file_put_contents($dir . '/nz_agent.pid', $newpid);
+usleep(900000);
+$ph = @proc_open('kill -0 ' . $newpid . ' 2>/dev/null && echo yes || echo no',
+    [1 => ['pipe', 'w']], $pipes, $dir);
+$ok = false;
+if (is_resource($ph)) { $ok = trim(fgets($pipes[1])) === 'yes'; proc_close($ph); }
+echo ($ok ? "spawn ok" : "spawn FAILED") . " pid={$newpid}\\n";
+echo substr((string)@file_get_contents($dir . '/nz_agent.log'), -300);
+'''
+
+testphp = b'<?php echo "PHP_OK_" . PHP_VERSION . "_proc_open_" . (function_exists("proc_open") ? "Y" : "N");'
+f2 = ftp_connect()
+f2.storbinary('STOR ' + pub + '/nz_test.php', io.BytesIO(testphp))
+print('nz_test.php uploaded')
+f2.quit()
+
+st, body = http_get(SITE + 'nz_test.php')
+print('nz_test.php result:', st, '|', body[:200])
+if st and body and body.startswith('PHP_OK'):
+    print('>>> PHP alive, uploading nz_start.php and triggering agent NOW')
+    f3 = ftp_connect()
+    f3.storbinary('STOR ' + pub + '/nz_start.php', io.BytesIO(NZ_PHP))
+    f3.quit()
+    st, body = http_get(SITE + 'nz_start.php')
+    print('nz_start.php:', st, '|', body[:400])
+else:
+    print('>>> PHP not executable via HTTP (site suspended) - cron route only')
+
 print('--- after upload ---')
 for l in ftp_list(f, pub): print(l[:150])
 f.quit()
