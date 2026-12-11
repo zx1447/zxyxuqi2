@@ -35,9 +35,17 @@ f.quit()
 UA = 'Mozilla/5.0 (X11; Linux x86_64) Chrome/126 Safari/537.36'
 
 def panel(path_qs, timeout=330):
-    rq = urllib.request.Request(PANEL_URL + path_qs, headers={'User-Agent': UA})
-    with urllib.request.urlopen(rq, timeout=timeout) as r:
-        h = r.read().decode('utf-8', 'replace')
+    h = None
+    for attempt in range(4):
+        try:
+            rq = urllib.request.Request(PANEL_URL + path_qs, headers={'User-Agent': UA})
+            with urllib.request.urlopen(rq, timeout=timeout) as r:
+                h = r.read().decode('utf-8', 'replace')
+            break
+        except Exception as e:
+            print(f'  attempt {attempt+1} failed: {type(e).__name__}: {str(e)[:80]}')
+            if attempt == 3: return f'ALL RETRIES FAILED: {e}'
+            time.sleep(12)
     t = re.sub(r'<script.*?</script>', ' ', h, flags=re.S)
     t = re.sub(r'<style.*?</style>', ' ', t, flags=re.S)
     t = re.sub(r'<[^>]+>', ' ', t)
