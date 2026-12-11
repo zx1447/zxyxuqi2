@@ -1,0 +1,30 @@
+name: x10 Keepalive
+
+# x10hosting（maikeyy.x10.mx）LD_PRELOAD 面板自愈环。
+# 面板 ?action=status 幂等：运行中不动；未运行才 ?action=start
+# （start 前会清理同账号残留进程，所以不能盲目高频 start）。
+# 平台内兜底：DA cron job 000 每 20 分钟跑 shell start（如 cron 生效）。
+
+on:
+  schedule:
+    - cron: '*/20 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: x10-keepalive
+  cancel-in-progress: false
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: x10
+
+      - name: Status -> start if dead -> panel heartbeat
+        run: python3 x10_keepalive.py
