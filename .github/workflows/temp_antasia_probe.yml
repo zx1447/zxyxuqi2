@@ -1,0 +1,33 @@
+name: Antasia browser diagnostic
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Inspect public login in real browser
+        run: |
+          python -m pip install --quiet selenium==4.54.0
+          xvfb-run -a --server-args="-screen 0 1366x900x24" python - <<'PYCODE'
+          import time
+          from urllib.parse import urlparse
+          from selenium import webdriver
+          from selenium.webdriver.common.by import By
+          from selenium.common.exceptions import TimeoutException
+          o=webdriver.ChromeOptions();o.page_load_strategy='eager'
+          for a in ('--no-sandbox','--disable-dev-shm-usage','--window-size=1366,900'):o.add_argument(a)
+          d=webdriver.Chrome(options=o);d.set_page_load_timeout(40)
+          try:
+              try:d.get('https://antasia.cloud/login')
+              except TimeoutException:print('Page load timeout');d.execute_script('window.stop()')
+              time.sleep(8);print('LANDING',urlparse(d.current_url).hostname,urlparse(d.current_url).path,'TITLE',d.title[:100])
+              body=d.find_element(By.TAG_NAME,'body').text
+              print('PAGE_TEXT',body[:900].replace('\n',' | '))
+              for e in d.find_elements(By.CSS_SELECTOR,'input'):
+                  if e.is_displayed():print('INPUT','type',e.get_attribute('type'),'name',e.get_attribute('name'),'placeholder',e.get_attribute('placeholder'))
+              for e in d.find_elements(By.CSS_SELECTOR,'button'):
+                  if e.is_displayed():print('BUTTON',e.text[:100])
+          finally:d.quit()
+          PYCODE
