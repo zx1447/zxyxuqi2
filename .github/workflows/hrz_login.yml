@@ -19,6 +19,11 @@ jobs:
         with:
           ref: x10
 
+      - name: Install playwright
+        run: |
+          pip install --quiet playwright
+          python3 -m playwright install chromium --with-deps 2>&1 | tail -2
+
       - name: Cookie dashboard recon
         env:
           HRZ_COOKIES: ${{ secrets.HRZ_COOKIES }}
