@@ -22,18 +22,44 @@ def get(url, timeout=60):
     except Exception as e:
         return f'{type(e).__name__}: {e}'
 
-st = get(PANEL_URL + '?action=status')
-print('status:', st[:150])
-if '未运行' in st or 'running' in st.lower() and 'PID' not in st:
-    print('agent not running -> start')
-    print('start:', get(PANEL_URL + '?action=start')[:200])
-elif '未运行' not in st and ('运行中' in st or 'PID' in st):
-    print('agent already running')
-else:
-    print('status unclear -> start attempt anyway')
-    print('start:', get(PANEL_URL + '?action=start')[:200])
-
 ctx = ssl.create_default_context()
+fresh = False
+try:
+    rq = urllib.request.Request(NZ + '/api/v1/login',
+        data=json.dumps({'username': 'admin', 'password': '171545yy'}).encode(),
+        headers={'Content-Type': 'application/json', 'User-Agent': UA, 'Accept': 'application/json'})
+    with urllib.request.urlopen(rq, timeout=25, context=ctx) as r:
+        tok = json.loads(r.read().decode())['data']['token']
+    rq = urllib.request.Request(NZ + '/api/v1/server', headers={
+        'Authorization': 'Bearer ' + tok, 'Cookie': 'nz-jwt=' + tok, 'User-Agent': UA, 'Accept': 'application/json'})
+    with urllib.request.urlopen(rq, timeout=25, context=ctx) as r:
+        servers = json.loads(r.read().decode()).get('data') or []
+    for srv in servers:
+        if (srv.get('uuid') or '').startswith(UUID_PREFIX):
+            la = str(srv.get('last_active') or '')
+            print('panel id', srv.get('id'), srv.get('name'), '| last_active:', la)
+            # fresh if last_active parses within 45 min and is not the zero value
+            if la and not la.startswith('0001'):
+                try:
+                    import datetime as _dt
+                    t = _dt.datetime.fromisoformat(la.split('+')[0].split('.')[0].replace('Z', ''))
+                    tz = la.split('+')[1] if '+' in la else None
+                    if tz:
+                        hh, mm = tz.split(':')[:2] if ':' in tz else (tz[:2], tz[2:4])
+                        t = t - _dt.timedelta(hours=int(hh), minutes=int(mm))
+                    age = _dt.datetime.utcnow() - t
+                    print('age (min):', round(age.total_seconds() / 60, 1))
+                    fresh = age < _dt.timedelta(minutes=45)
+                except Exception as ee:
+                    print('parse err:', ee)
+except Exception as e:
+    print('panel check err:', type(e).__name__, str(e)[:120])
+
+if fresh:
+    print('heartbeat fresh -> no action needed')
+else:
+    print('heartbeat stale -> start via panel')
+    print('start:', get(PANEL_URL + '?action=start')[:200])
 try:
     rq = urllib.request.Request(NZ + '/api/v1/login',
         data=json.dumps({'username': 'admin', 'password': '171545yy'}).encode(),
