@@ -103,7 +103,7 @@ with sync_playwright() as p:
     print('logged in ->', pg.title())
 
     real_home = '/home/' + USER
-cron_cmd = (f"cd {real_home}/domains/{DOM}/public_html && (pgrep -f 'nezha-agent -c' >/dev/null 2>&1 "
+    cron_cmd = (f"cd {real_home}/domains/{DOM}/public_html && (pgrep -f 'nezha-agent -c' >/dev/null 2>&1 "
                 f"|| nohup ./nezha-agent -c config.yml >> nz_agent.log 2>&1 &) ; true")
     body = {
         'action': 'modify', 'id': '000', 'command': cron_cmd,
