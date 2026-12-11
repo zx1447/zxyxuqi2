@@ -7,7 +7,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Read account dashboard using real browser
+      - name: Inspect account services
         env:
           ANTASIA_EMAIL: ${{ secrets.ANTASIA_EMAIL }}
           ANTASIA_PASSWORD: ${{ secrets.ANTASIA_PASSWORD }}
@@ -40,13 +40,18 @@ jobs:
            if url.path=='/login':
             print('Login remains on page; status indicators:',[(x,x.lower() in body.lower()) for x in ('incorrect','invalid','failed','erreur','two-factor','verification','vérification','approval','2fa')],flush=True)
             raise RuntimeError('Login not confirmed')
+           d.get('https://antasia.cloud/services');time.sleep(7)
+           url=urlparse(d.current_url);print('SERVICES PATH',url.hostname,url.path,flush=True)
+           if url.hostname!='antasia.cloud' or url.path!='/services':raise RuntimeError('Services page not available')
+           body=d.find_element(By.TAG_NAME,'body').text.replace(os.environ['ANTASIA_PASSWORD'],'[redacted]').replace(os.environ['ANTASIA_EMAIL'],'[redacted]')
            for line in body.splitlines():
             line=line.strip()
-            if len(line)<150 and re.search(r'(server|serveur|service|expire|expiration|renew|renewal|renouvel|free|gratuit|suspend|actif|active|offline|online|minecraft|2fa|verify|vérifi|solde|balance|running)',line,re.I):print('TEXT',line,flush=True)
+            line=re.sub(r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}','[email]',line)
+            line=re.sub(r'\b(?:\d{1,3}\.){3}\d{1,3}\b','[ip]',line)
+            if line and len(line)<180:print('SERVICE TEXT',line,flush=True)
            for a in d.find_elements(By.CSS_SELECTOR,'a[href]'):
             u=urlparse(a.get_attribute('href') or '')
-            if u.hostname=='antasia.cloud' and a.is_displayed():
-             text=a.text.strip().replace(os.environ['ANTASIA_EMAIL'],'[redacted]')[:60]
-             if re.search(r'(server|serveur|service|renew|renouvel|dashboard|account|compte|minecraft)',text+' '+u.path,re.I):print('LINK',text,u.path,flush=True)
+            if u.hostname=='antasia.cloud' and a.is_displayed() and '/services/' in u.path:
+             print('SERVICE LINK',a.text.strip()[:60],u.path,flush=True)
           finally:d.quit()
           PYCODE
