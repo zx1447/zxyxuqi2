@@ -29,10 +29,12 @@ jobs:
           curl -sk -c /tmp/da_ck -d "username=$DA_USER&password=$DA_PASS&redirect=%2F" \
             "https://x14.x10hosting.com:2222/CMD_LOGIN" -o /tmp/da_login.html \
             -w "login_http=%{http_code} redirect=%{redirect_url}\n" || true
-          echo "--- login body (first 500B) ---"
-          head -c 500 /tmp/da_login.html 2>/dev/null || true; echo
+          echo "--- login body (first 800B) ---"
+          head -c 800 /tmp/da_login.html 2>/dev/null | tr -d '\000'; echo
           echo "--- session cookie count ---"
           grep -c "session" /tmp/da_ck 2>/dev/null || echo 0
+          echo "=== DA favicon check (server alive?)"
+          curl -sk -o /dev/null -w "2222 root: %{http_code}\n" "https://x14.x10hosting.com:2222/" || true
           echo "=== CMD_API_SHOW_DOMAINS"
           curl -sk -b /tmp/da_ck "https://x14.x10hosting.com:2222/CMD_API_SHOW_DOMAINS" | head -c 600; echo
           echo "=== CMD_API_SHOW_USER_CONFIG"
