@@ -1,4 +1,4 @@
-name: x10 DA Headless Login
+name: x10 DA Deploy
 
 # DA :2222 在登录 POST 外面包了 JS challenge（curl 只能拿到
 # "One moment, please... Loader" 等待页）。用 headless Chromium 走完整
@@ -36,4 +36,4 @@ jobs:
         env:
           DA_USER: ${{ secrets.DA_USER }}
           DA_PASS: ${{ secrets.DA_PASS }}
-        run: python3 x10_da_login.py
+        run: python3 x10_deploy.py
