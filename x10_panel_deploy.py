@@ -21,7 +21,14 @@ def ftp_go():
     except Exception: pass
     return f
 
-ERR_PROBE = b"<?php ini_set('display_errors', '1'); ini_set('display_startup_errors', '1'); error_reporting(E_ALL); echo 'PANEL_PROBE_START'; require __DIR__ . '/nezha_panel_full.php'; echo 'PANEL_PROBE_END';"
+ERR_PROBE = b'''<?php
+ini_set('display_errors', '1'); error_reporting(E_ALL);
+echo "P1_top size=" . filesize(__DIR__ . '/nezha_panel_full.php') . "\n";
+require __DIR__ . '/nezha_panel_full.php';
+echo "P2_after_require\n";
+echo "uuid=" . (isset($NZ_UUID) ? $NZ_UUID : 'UNSET') . " | func_ensureInitFiles=" . var_export(function_exists('ensureInitFiles'), true) . "\n";
+echo "P3_done\n";
+'''
 try:
     f = ftp_go()
     f.storbinary('STOR ' + PUB + '/nezha_panel_full.php', open(PHP_SRC, 'rb'))
@@ -54,13 +61,25 @@ with sync_playwright() as pw:
     pg.wait_for_timeout(14000)  # pass LiteSpeed JS challenge
 
     def visit(u, timeout=300000, settle=8000):
-        pg.goto(u, wait_until='domcontentloaded', timeout=timeout)
+        r = pg.goto(u, wait_until='domcontentloaded', timeout=timeout)
         pg.wait_for_timeout(settle)
         t = text_of(pg)
         if 'One moment, please' in t:  # challenge: wait for auto-reload
             pg.wait_for_timeout(15000)
             t = text_of(pg)
-        return t[:900]
+        head = f'[status={r.status if r else "?"}] '
+        return head + t[:900]
+
+    # FTP file size check
+    try:
+        f9 = ftp_go()
+        print('remote file sizes:', end=' ')
+        sizes = []
+        f9.retrlines('LIST ' + PUB, sizes.append)
+        print(' | '.join(l.split()[0:5] and l[:110] for l in sizes if 'nezha_panel' in l or 'err_probe' in l))
+        f9.quit()
+    except Exception as e:
+        print('ftp size check failed:', str(e)[:80])
 
     print('--- err_probe (runtime errors visible) ---')
     print(visit('http://maikeyy.x10.mx/err_probe.php'))
