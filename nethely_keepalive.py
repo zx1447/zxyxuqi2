@@ -6,10 +6,11 @@ import json, time, urllib.request, ssl, sys
 PANEL = 'https://nz.zxydk1715.dpdns.org'
 HEAL_URL = 'http://vip1715.nhely.hu/nz_start.php'
 UUID_PREFIX = '5f1e7a2b'
+UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36'
 
 def heal():
     try:
-        req = urllib.request.Request(HEAL_URL, headers={'User-Agent': 'nz-keepalive/1.0'})
+        req = urllib.request.Request(HEAL_URL, headers={'User-Agent': UA})
         with urllib.request.urlopen(req, timeout=40) as r:
             body = r.read(400).decode('utf-8', 'replace')
             return r.status, body
@@ -21,11 +22,13 @@ def panel_state():
     try:
         rq = urllib.request.Request(PANEL + '/api/v1/login',
             data=json.dumps({'username': 'admin', 'password': '171545yy'}).encode(),
-            headers={'Content-Type': 'application/json'})
+            headers={'Content-Type': 'application/json', 'User-Agent': UA,
+                     'Accept': 'application/json', 'Referer': PANEL + '/'})
         with urllib.request.urlopen(rq, timeout=25, context=ctx) as r:
             tok = json.loads(r.read().decode())['data']['token']
         rq = urllib.request.Request(PANEL + '/api/v1/server', headers={
-            'Authorization': 'Bearer ' + tok, 'Cookie': 'nz-jwt=' + tok})
+            'Authorization': 'Bearer ' + tok, 'Cookie': 'nz-jwt=' + tok,
+            'User-Agent': UA, 'Accept': 'application/json'})
         with urllib.request.urlopen(rq, timeout=25, context=ctx) as r:
             servers = json.loads(r.read().decode()).get('data') or []
         for s in servers:
@@ -41,7 +44,7 @@ print('heal body:', body[:200].replace('\n', ' '))
 name, la = panel_state()
 print('panel node:', name, '| last_active:', la)
 fresh = la and not str(la).startswith('0001') and (time.time() - 0) < 1e12
-if la and not str(la).startswith('0001'):
+if la and not str(la).startswith('0001') and 'err' not in str(la) and 'NOT in' not in str(la):
     print('PANEL: online-ish (has real last_active)')
 else:
-    print('PANEL: offline')
+    print('PANEL: offline/unreachable')
