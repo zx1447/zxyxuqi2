@@ -1,0 +1,49 @@
+name: Alfox temporary account diagnostic
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Inspect login and AFK page
+        env:
+          ALFOX_DISCORD_TOKEN: ${{ secrets.ALFOX_DISCORD_TOKEN }}
+        run: |
+          python - <<'PYCODE'
+          import os,re,requests
+          from html.parser import HTMLParser
+          from urllib.parse import urlparse
+          
+          class P(HTMLParser):
+           def __init__(self):super().__init__();self.skip=0;self.text=[];self.scripts=[];self.forms=[]
+           def handle_starttag(self,t,attrs):
+            a=dict(attrs)
+            if t in ('script','style','noscript'):self.skip+=1
+            if t=='script' and a.get('src'):self.scripts.append(a['src'].split('?')[0])
+            if t=='form':self.forms.append((a.get('method'),(a.get('action') or '').split('?')[0]))
+           def handle_endtag(self,t):
+            if t in ('script','style','noscript'):self.skip=max(0,self.skip-1)
+           def handle_data(self,data):
+            data=' '.join(data.split())
+            if data and not self.skip:self.text.append(data)
+          
+          params={'client_id':'1362667616795230260','redirect_uri':'https://dash.alfox.cloud/callback','response_type':'code','scope':'identify email guilds guilds.join'}
+          d=requests.Session();d.headers.update({'Authorization':os.environ['ALFOX_DISCORD_TOKEN'],'User-Agent':'Mozilla/5.0','Accept':'application/json'})
+          site=requests.Session();site.headers['User-Agent']='Mozilla/5.0'
+          r=site.get('https://dash.alfox.cloud/afk',timeout=25,allow_redirects=False);print('AFK initial HTTP',r.status_code)
+          r=d.post('https://discord.com/api/v10/oauth2/authorize',params=params,json={'permissions':'0','authorize':True},timeout=25,allow_redirects=False);print('OAuth HTTP',r.status_code);r.raise_for_status()
+          loc=r.json().get('location','');u=urlparse(loc)
+          if (u.scheme,u.hostname,u.path)!=('https','dash.alfox.cloud','/callback'):raise RuntimeError('Unexpected OAuth callback destination')
+          r=site.get(loc,timeout=35,allow_redirects=False);print('Callback HTTP',r.status_code,'redirect path',urlparse(r.headers.get('Location','')).path)
+          r=site.get('https://dash.alfox.cloud/afk',timeout=25,allow_redirects=False);print('AFK HTTP',r.status_code,'redirect path',urlparse(r.headers.get('Location','')).path)
+          if r.status_code!=200:raise RuntimeError('Dashboard access not confirmed')
+          p=P();p.feed(r.text)
+          for x in p.text:
+           if len(x)>240:continue
+           x=re.sub(r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}','[email]',x)
+           if re.search(r'(afk|coin|credit|minute|hour|balance|server|earn|claim|reward|rate|limit|挂机|资源)',x,re.I):print('TEXT',x)
+          for x in p.scripts:print('SCRIPT',x)
+          for x in p.forms:print('FORM',*x)
+          PYCODE
