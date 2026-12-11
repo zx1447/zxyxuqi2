@@ -11,10 +11,21 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - name: DA login (cookie-warmed) + account probe
+      - name: Session-cookie probe (user browser session)
         env:
-          DA_USER: aauixdsi
-          DA_PASS: 171545yY
+          DA_SESSION: ${{ secrets.DA_SESSION }}
+        run: |
+          echo "=== session cookie: CMD_API_SHOW_DOMAINS"
+          curl -sk -m 20 -H "Cookie: session=$DA_SESSION" \
+            "https://x14.x10hosting.com:2222/CMD_API_SHOW_DOMAINS" | head -c 500; echo
+          echo "=== session cookie: CMD_API_SHOW_USER_CONFIG"
+          curl -sk -m 20 -H "Cookie: session=$DA_SESSION" \
+            "https://x14.x10hosting.com:2222/CMD_API_SHOW_USER_CONFIG" | head -c 800; echo
+
+      - name: DA login (cookie-warmed, correct password with dot) + account probe
+        env:
+          DA_USER: ${{ secrets.DA_USER }}
+          DA_PASS: ${{ secrets.DA_PASS }}
         run: |
           echo "=== warm-up GET login page"
           curl -sk -c /tmp/da_ck "https://x14.x10hosting.com:2222/CMD_LOGIN" -o /tmp/da_page.html -w "warm: %{http_code}\n" || true
