@@ -36,7 +36,7 @@ jobs:
           r=d.post('https://discord.com/api/v10/oauth2/authorize',params=params,json={'permissions':'0','authorize':True},timeout=25,allow_redirects=False);print('OAuth HTTP',r.status_code);r.raise_for_status()
           loc=r.json().get('location','');u=urlparse(loc)
           if (u.scheme,u.hostname,u.path)!=('https','dash.alfox.cloud','/callback'):raise RuntimeError('Unexpected OAuth callback destination')
-          r=site.get(loc,timeout=35,allow_redirects=False);print('Callback HTTP',r.status_code,'redirect path',urlparse(r.headers.get('Location','')).path)
+          r=site.get(loc,timeout=75,allow_redirects=False);print('Callback HTTP',r.status_code,'redirect path',urlparse(r.headers.get('Location','')).path)
           r=site.get('https://dash.alfox.cloud/afk',timeout=25,allow_redirects=False);print('AFK HTTP',r.status_code,'redirect path',urlparse(r.headers.get('Location','')).path)
           if r.status_code!=200:raise RuntimeError('Dashboard access not confirmed')
           p=P();p.feed(r.text)
