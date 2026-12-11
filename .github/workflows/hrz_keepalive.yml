@@ -1,0 +1,31 @@
+name: HRZ Keepalive
+
+# hostrauz.shop / wwwz.uz (Hostra Cloud, SSH niku@wwwz.uz) agent 自愈环。
+# PM2 守护 nezha agent；容器重启后 PM2 不自启 -> 每 20 分钟 SSH 检查拉起。
+# 心跳 age>45min 或 pm2 缺失才动作；面板节点自动注册 id 242 (uuid 2017a39b-...)。
+
+on:
+  schedule:
+    - cron: '*/20 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hrz-keepalive
+  cancel-in-progress: false
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: x10
+
+      - name: PM2 check + panel heartbeat
+        env:
+          HRZ_SSH_PASS: ${{ secrets.HRZ_SSH_PASS }}
+        run: python3 hrz_keepalive.py
