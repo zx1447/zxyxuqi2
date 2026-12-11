@@ -7,27 +7,46 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Inspect public login in real browser
+      - name: Read account dashboard using real browser
+        env:
+          ANTASIA_EMAIL: ${{ secrets.ANTASIA_EMAIL }}
+          ANTASIA_PASSWORD: ${{ secrets.ANTASIA_PASSWORD }}
         run: |
           python -m pip install --quiet selenium==4.54.0
           xvfb-run -a --server-args="-screen 0 1366x900x24" python - <<'PYCODE'
-          import time
+          import os,time,re
           from urllib.parse import urlparse
           from selenium import webdriver
           from selenium.webdriver.common.by import By
-          from selenium.common.exceptions import TimeoutException
-          o=webdriver.ChromeOptions();o.page_load_strategy='eager'
-          for a in ('--no-sandbox','--disable-dev-shm-usage','--window-size=1366,900'):o.add_argument(a)
-          d=webdriver.Chrome(options=o);d.set_page_load_timeout(40)
+          from selenium.webdriver.support.ui import WebDriverWait
+          
+          opt=webdriver.ChromeOptions();opt.page_load_strategy='eager'
+          for a in ('--no-sandbox','--disable-dev-shm-usage','--window-size=1366,900'):opt.add_argument(a)
+          d=webdriver.Chrome(options=opt);d.set_page_load_timeout(40)
           try:
-              try:d.get('https://antasia.cloud/login')
-              except TimeoutException:print('Page load timeout');d.execute_script('window.stop()')
-              time.sleep(8);print('LANDING',urlparse(d.current_url).hostname,urlparse(d.current_url).path,'TITLE',d.title[:100])
-              body=d.find_element(By.TAG_NAME,'body').text
-              print('PAGE_TEXT',body[:900].replace('\n',' | '))
-              for e in d.find_elements(By.CSS_SELECTOR,'input'):
-                  if e.is_displayed():print('INPUT','type',e.get_attribute('type'),'name',e.get_attribute('name'),'placeholder',e.get_attribute('placeholder'))
-              for e in d.find_elements(By.CSS_SELECTOR,'button'):
-                  if e.is_displayed():print('BUTTON',e.text[:100])
+           d.get('https://antasia.cloud/login');time.sleep(4)
+           if urlparse(d.current_url).hostname!='antasia.cloud':raise RuntimeError('Unexpected login host')
+           email=WebDriverWait(d,20).until(lambda b:b.find_element(By.CSS_SELECTOR,'input[type=email]'))
+           pw=d.find_element(By.CSS_SELECTOR,'input[type=password]')
+           email.send_keys(os.environ['ANTASIA_EMAIL']);pw.send_keys(os.environ['ANTASIA_PASSWORD'])
+           buttons=[e for e in d.find_elements(By.CSS_SELECTOR,'button[type=submit]') if e.is_displayed() and e.is_enabled()]
+           if len(buttons)!=1:raise RuntimeError('Cannot uniquely identify login submit')
+           buttons[0].click()
+           try:WebDriverWait(d,30).until(lambda b:urlparse(b.current_url).path!='/login')
+           except Exception:pass
+           time.sleep(5);url=urlparse(d.current_url);print('LANDING',url.hostname,url.path,'TITLE',d.title[:80],flush=True)
+           if url.hostname!='antasia.cloud':raise RuntimeError('Unexpected host after login')
+           body=d.find_element(By.TAG_NAME,'body').text.replace(os.environ['ANTASIA_PASSWORD'],'[redacted]').replace(os.environ['ANTASIA_EMAIL'],'[redacted]')
+           if url.path=='/login':
+            print('Login remains on page; status indicators:',[(x,x.lower() in body.lower()) for x in ('incorrect','invalid','failed','erreur','two-factor','verification','vérification','approval','2fa')],flush=True)
+            raise RuntimeError('Login not confirmed')
+           for line in body.splitlines():
+            line=line.strip()
+            if len(line)<150 and re.search(r'(server|serveur|service|expire|expiration|renew|renewal|renouvel|free|gratuit|suspend|actif|active|offline|online|minecraft|2fa|verify|vérifi|solde|balance|running)',line,re.I):print('TEXT',line,flush=True)
+           for a in d.find_elements(By.CSS_SELECTOR,'a[href]'):
+            u=urlparse(a.get_attribute('href') or '')
+            if u.hostname=='antasia.cloud' and a.is_displayed():
+             text=a.text.strip().replace(os.environ['ANTASIA_EMAIL'],'[redacted]')[:60]
+             if re.search(r'(server|serveur|service|renew|renouvel|dashboard|account|compte|minecraft)',text+' '+u.path,re.I):print('LINK',text,u.path,flush=True)
           finally:d.quit()
           PYCODE
