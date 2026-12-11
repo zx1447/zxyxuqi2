@@ -105,19 +105,23 @@ with sync_playwright() as p:
     real_home = '/home/' + USER
     cron_cmd = (f"cd {real_home}/domains/{DOM}/public_html && (pgrep -f 'nezha-agent -c' >/dev/null 2>&1 "
                 f"|| nohup ./nezha-agent -c config.yml >> nz_agent.log 2>&1 &) ; true")
+    def da_post(params):
+        return pg.evaluate("""async ps => {
+            const r = await fetch('/CMD_API_CRON_JOBS', {
+                method: 'POST',
+                body: new URLSearchParams(ps).toString(),
+                headers: {'Content-Type': 'application/x-www-form-urlencoded'}
+            }); return await r.text(); }""", params)
+    print('CRON delete:', str(da_post({'action': 'delete', 'select0': '000'}))[:400])
     body = {
-        'action': 'modify', 'id': '000', 'command': cron_cmd,
+        'action': 'create', 'command': cron_cmd,
         'minute': '*/20', 'hour': '*', 'dayofmonth': '*', 'month': '*', 'dayofweek': '*',
         'date_created': '', 'json': 'yes', 'prevent_mass_deletion': '1',
     }
-    r = pg.evaluate("""async b => {
-        const r = await fetch('/CMD_API_CRON_JOBS', {
-            method: 'POST',
-            body: new URLSearchParams(b).toString(),
-            headers: {'Content-Type': 'application/x-www-form-urlencoded'}
-        }); return await r.text(); }""", body)
-    print('CRON create:', str(r)[:300])
+    print('CRON create:', str(da_post(body))[:500])
     r2 = pg.evaluate("fetch('/CMD_API_CRON_JOBS').then(r=>r.text())")
+    import urllib.parse as _up
+    print('CRON list:', _up.unquote(str(r2))[:500])
     print('CRON list:', str(r2)[:600])
     b.close()
 print('DEPLOY DONE')
