@@ -1,0 +1,39 @@
+name: x10 DA Headless Login
+
+# DA :2222 在登录 POST 外面包了 JS challenge（curl 只能拿到
+# "One moment, please... Loader" 等待页）。用 headless Chromium 走完整
+# 浏览器流程：过 challenge → 登录 → 同源调 CMD_API_* 查账号状态。
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: x10-login
+  cancel-in-progress: false
+
+jobs:
+  login:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: x10
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install playwright + chromium
+        run: |
+          pip install --quiet playwright
+          python3 -m playwright install chromium --with-deps 2>&1 | tail -2
+
+      - name: Headless login + probe
+        env:
+          DA_USER: ${{ secrets.DA_USER }}
+          DA_PASS: ${{ secrets.DA_PASS }}
+        run: python3 x10_da_login.py
