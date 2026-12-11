@@ -68,18 +68,16 @@ with sync_playwright() as p:
         print('cookie:', c['name'], '=', str(c['value'])[:24])
 
     # same-origin API calls with the browser session
-    BASE = 'https://x14.x10hosting.com:2222'
-    DOM = 'maikeyy.x10.mx'
     calls = [
-        'CMD_API_FILE_MANAGER?path=%2Fhome%2Faauixdsi%2Fdomains%2F' + DOM + '%2Fpublic_html',
-        'CMD_API_SHOW_PHP_VERSIONS',
+        'CMD_API_FILE_MANAGER?path=%2Fhome%2Faauixdsi',
+        'CMD_API_FILE_MANAGER?path=%2Fhome%2Faauixdsi%2Fdomains',
+        'CMD_API_FILE_MANAGER',
         'CMD_API_CRON_JOBS',
-        'CMD_API_SHOW_DOMAINS',
     ]
     for q in calls:
         try:
             r = pg.evaluate("u => fetch('/' + u).then(r => r.text())", q)
-            print('API', q.split('?')[0], ':', str(r)[:900])
+            print('API', q.split('?')[0], q.split('path=')[1] if 'path=' in q else '(default)', ':', str(r)[:1200])
         except Exception as e:
             print('API', q.split('?')[0], 'err:', str(e)[:150])
     b.close()
