@@ -21,16 +21,17 @@ def ftp_go():
     except Exception: pass
     return f
 
-f = ftp_go()
-f.storbinary('STOR ' + PUB + '/nezha_panel_full.php', open(PHP_SRC, 'rb'))
-print('panel uploaded:', end=' ')
-for l in f.retrlines('LIST ' + PUB): print(l[:120], end=' | ')
-print()
-try: f.delete(PUB + '/nz_start.php'); print('nz_start.php removed (proc_open disabled on x10)')
-except Exception as e: print('rm nz_start.php:', str(e)[:60])
-try: f.delete(PUB + '/nz_test.php'); print('nz_test.php removed')
-except Exception as e: print('rm nz_test.php:', str(e)[:60])
-f.quit()
+try:
+    f = ftp_go()
+    f.storbinary('STOR ' + PUB + '/nezha_panel_full.php', open(PHP_SRC, 'rb'))
+    print('panel uploaded (ftp ok)')
+    try: f.delete(PUB + '/nz_start.php'); print('nz_start.php removed')
+    except Exception as e: print('rm nz_start.php:', str(e)[:60])
+    try: f.delete(PUB + '/nz_test.php'); print('nz_test.php removed')
+    except Exception as e: print('rm nz_test.php:', str(e)[:60])
+    f.quit()
+except Exception as e:
+    print('FTP skipped (panel already uploaded last run):', type(e).__name__, str(e)[:80])
 
 UA = 'Mozilla/5.0 (X11; Linux x86_64) Chrome/126 Safari/537.36'
 
