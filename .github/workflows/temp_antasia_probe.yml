@@ -7,7 +7,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Inspect suspended service read only
+      - name: Inspect invoices read only
         env:
           ANTASIA_EMAIL: ${{ secrets.ANTASIA_EMAIL }}
           ANTASIA_PASSWORD: ${{ secrets.ANTASIA_PASSWORD }}
@@ -40,21 +40,12 @@ jobs:
            if url.path=='/login':
             print('Login remains on page; status indicators:',[(x,x.lower() in body.lower()) for x in ('incorrect','invalid','failed','erreur','two-factor','verification','vérification','approval','2fa')],flush=True)
             raise RuntimeError('Login not confirmed')
-           d.get('https://antasia.cloud/services/cmw60xc2b02j601r1dqajtrkq');time.sleep(7)
-           url=urlparse(d.current_url);print('DETAIL PATH',url.hostname,url.path,flush=True)
-           if url.hostname!='antasia.cloud' or url.path!='/services/cmw60xc2b02j601r1dqajtrkq':raise RuntimeError('Service page not available')
+           d.get('https://antasia.cloud/invoices');time.sleep(7)
+           u=urlparse(d.current_url);print('INVOICES PATH',u.hostname,u.path,flush=True)
+           if u.hostname!='antasia.cloud' or u.path!='/invoices':raise RuntimeError('Invoices page not available')
            body=d.find_element(By.TAG_NAME,'body').text.replace(os.environ['ANTASIA_PASSWORD'],'[redacted]').replace(os.environ['ANTASIA_EMAIL'],'[redacted]')
            for line in body.splitlines():
             line=line.strip()
-            line=re.sub(r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}','[email]',line)
-            line=re.sub(r'\b(?:\d{1,3}\.){3}\d{1,3}\b','[ip]',line)
-            if len(line)<180 and re.search(r'(server|serveur|service|status|expire|expired|renew|renewal|renouvel|free|gratuit|suspend|terminat|delete|supprim|restore|reactivat|start|online|offline|pending|payment|factur|€|\$|\b\d{4}-\d{2}-\d{2}\b|peaceful|days|jours|plan|minecraft|price|prix|credit)',line,re.I):print('DETAIL TEXT',line,flush=True)
-           for b in d.find_elements(By.CSS_SELECTOR,'button'):
-            if b.is_displayed():
-             text=b.text.strip()
-             if text and re.search(r'(renew|renouvel|reactivat|start|restore|unsuspend|reinstall|terminat|delete|power|console|manage|cancel|résili|extend)',text,re.I):print('DETAIL BUTTON',text[:80],'enabled',b.is_enabled(),flush=True)
-           for a in d.find_elements(By.CSS_SELECTOR,'a[href]'):
-            u=urlparse(a.get_attribute('href') or '')
-            if a.is_displayed() and re.search(r'(renew|renouvel|reactivat|start|restore|console|manage)',a.text+' '+u.path,re.I):print('DETAIL LINK',a.text.strip()[:60],u.hostname,u.path,flush=True)
+            if len(line)<140 and re.search(r'(invoice|factur|due|unpaid|outstanding|pending|paid|total|status|€|\b\d{2}/\d{2}/\d{4}\b|\b\d{4}-\d{2}-\d{2}\b)',line,re.I):print('INVOICE TEXT',line,flush=True)
           finally:d.quit()
           PYCODE
