@@ -1,0 +1,29 @@
+name: Nethely Keepalive
+
+# nethely 免费虚拟主机（vip1715.nhely.hu）探针自愈 + 面板心跳检查。
+# nz_start.php 幂等：agent 在跑回 ALREADY RUNNING；死了自动 proc_open 拉起。
+# 注意：schedule 只在默认分支生效，脚本 checkout 自 nethely 分支。
+
+on:
+  schedule:
+    - cron: '*/20 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nethely-keepalive
+  cancel-in-progress: false
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: nethely
+
+      - name: Heal agent + panel status
+        run: python3 nethely_keepalive.py
