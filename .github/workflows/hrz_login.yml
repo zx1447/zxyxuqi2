@@ -27,4 +27,4 @@ jobs:
       - name: Cookie dashboard recon
         env:
           HRZ_COOKIES: ${{ secrets.HRZ_COOKIES }}
-        run: python3 hrz_probe2.py
+        run: python3 hrz_probe3.py
