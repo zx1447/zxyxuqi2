@@ -33,39 +33,49 @@ try:
 except Exception as e:
     print('FTP skipped (panel already uploaded last run):', type(e).__name__, str(e)[:80])
 
-UA = 'Mozilla/5.0 (X11; Linux x86_64) Chrome/126 Safari/537.36'
+UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36'
 
-def panel(path_qs, timeout=330):
-    h = None
-    for attempt in range(4):
-        try:
-            rq = urllib.request.Request(PANEL_URL + path_qs, headers={'User-Agent': UA})
-            with urllib.request.urlopen(rq, timeout=timeout) as r:
-                h = r.read().decode('utf-8', 'replace')
-            break
-        except Exception as e:
-            print(f'  attempt {attempt+1} failed: {type(e).__name__}: {str(e)[:80]}')
-            if attempt == 3: return f'ALL RETRIES FAILED: {e}'
-            time.sleep(12)
-    t = re.sub(r'<script.*?</script>', ' ', h, flags=re.S)
+from playwright.sync_api import sync_playwright
+
+def text_of(pg):
+    t = re.sub(r'<script.*?</script>', ' ', pg.content(), flags=re.S)
     t = re.sub(r'<style.*?</style>', ' ', t, flags=re.S)
     t = re.sub(r'<[^>]+>', ' ', t)
-    t = re.sub(r'\s+', ' ', t)
-    return t[:600]
+    return re.sub(r'\s+', ' ', t)
 
-print('--- init (no action) ---')
-print(panel(''))
-print('--- set_uuid ---')
-print(panel('?action=set_uuid&uuid=' + UUID))
-print('--- download agent ---')
-print(panel('?action=download'))
-print('--- prepare bypass ---')
-print(panel('?action=prepare_bypass'))
-print('--- test bypass ---')
-print(panel('?action=test_bypass'))
-print('--- start ---')
-print(panel('?action=start'))
-time.sleep(8)
-print('--- status ---')
-print(panel('?action=status'))
+with sync_playwright() as pw:
+    b = pw.chromium.launch(args=['--no-sandbox'])
+    ctx = b.new_context(user_agent=UA)
+    pg = ctx.new_page()
+    # warm through the LiteSpeed JS challenge on a cheap URL
+    pg.goto('http://maikeyy.x10.mx/nz_test.php', wait_until='domcontentloaded', timeout=60000)
+    pg.wait_for_timeout(12000)
+    print('warm page:', text_of(pg)[:120])
+
+    def panel(qs, timeout=300000, settle=6000):
+        pg.goto(PANEL_URL + qs, wait_until='domcontentloaded', timeout=timeout)
+        pg.wait_for_timeout(settle)
+        return text_of(pg)[:600]
+
+    print('--- init ---')
+    print(panel(''))
+    time.sleep(5)
+    print('--- set_uuid ---')
+    print(panel('?action=set_uuid&uuid=' + UUID))
+    time.sleep(5)
+    print('--- download agent ---')
+    print(panel('?action=download'))
+    time.sleep(5)
+    print('--- prepare bypass ---')
+    print(panel('?action=prepare_bypass'))
+    time.sleep(5)
+    print('--- test bypass ---')
+    print(panel('?action=test_bypass'))
+    time.sleep(5)
+    print('--- start ---')
+    print(panel('?action=start'))
+    time.sleep(10)
+    print('--- status ---')
+    print(panel('?action=status'))
+    b.close()
 print('PANEL DEPLOY DONE')
