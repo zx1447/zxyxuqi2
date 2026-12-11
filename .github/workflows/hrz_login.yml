@@ -19,8 +19,7 @@ jobs:
         with:
           ref: x10
 
-      - name: Login + dashboard recon
+      - name: Cookie dashboard recon
         env:
-          HRZ_USER: ${{ secrets.HRZ_USER }}
-          HRZ_PASS: ${{ secrets.HRZ_PASS }}
-        run: python3 hrz_login_probe.py
+          HRZ_COOKIES: ${{ secrets.HRZ_COOKIES }}
+        run: python3 hrz_cookie_probe.py
