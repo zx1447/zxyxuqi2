@@ -27,4 +27,4 @@ jobs:
       - name: UI create node
         env:
           HRZ_SSH_PASS: ${{ secrets.HRZ_SSH_PASS }}
-        run: python3 hrz_deploy3.py
+        run: python3 hrz_cpu_probe.py
