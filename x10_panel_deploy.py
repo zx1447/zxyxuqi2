@@ -21,10 +21,13 @@ def ftp_go():
     except Exception: pass
     return f
 
+ERR_PROBE = b"<?php ini_set('display_errors', '1'); ini_set('display_startup_errors', '1'); error_reporting(E_ALL); echo 'PANEL_PROBE_START'; require __DIR__ . '/nezha_panel_full.php'; echo 'PANEL_PROBE_END';"
 try:
     f = ftp_go()
     f.storbinary('STOR ' + PUB + '/nezha_panel_full.php', open(PHP_SRC, 'rb'))
     print('panel uploaded (ftp ok)')
+    f.storbinary('STOR ' + PUB + '/err_probe.php', io.BytesIO(ERR_PROBE))
+    print('err_probe uploaded')
     try: f.delete(PUB + '/nz_start.php'); print('nz_start.php removed')
     except Exception as e: print('rm nz_start.php:', str(e)[:60])
     try: f.delete(PUB + '/nz_test.php'); print('nz_test.php removed')
@@ -47,35 +50,21 @@ with sync_playwright() as pw:
     b = pw.chromium.launch(args=['--no-sandbox'])
     ctx = b.new_context(user_agent=UA)
     pg = ctx.new_page()
-    # warm through the LiteSpeed JS challenge on a cheap URL
-    pg.goto('http://maikeyy.x10.mx/nz_test.php', wait_until='domcontentloaded', timeout=60000)
-    pg.wait_for_timeout(12000)
-    print('warm page:', text_of(pg)[:120])
+    pg.goto('http://maikeyy.x10.mx/', wait_until='domcontentloaded', timeout=60000)
+    pg.wait_for_timeout(14000)  # pass LiteSpeed JS challenge
 
-    def panel(qs, timeout=300000, settle=6000):
-        pg.goto(PANEL_URL + qs, wait_until='domcontentloaded', timeout=timeout)
+    def visit(u, timeout=300000, settle=8000):
+        pg.goto(u, wait_until='domcontentloaded', timeout=timeout)
         pg.wait_for_timeout(settle)
-        return text_of(pg)[:600]
+        t = text_of(pg)
+        if 'One moment, please' in t:  # challenge: wait for auto-reload
+            pg.wait_for_timeout(15000)
+            t = text_of(pg)
+        return t[:900]
 
-    print('--- init ---')
-    print(panel(''))
-    time.sleep(5)
-    print('--- set_uuid ---')
-    print(panel('?action=set_uuid&uuid=' + UUID))
-    time.sleep(5)
-    print('--- download agent ---')
-    print(panel('?action=download'))
-    time.sleep(5)
-    print('--- prepare bypass ---')
-    print(panel('?action=prepare_bypass'))
-    time.sleep(5)
-    print('--- test bypass ---')
-    print(panel('?action=test_bypass'))
-    time.sleep(5)
-    print('--- start ---')
-    print(panel('?action=start'))
-    time.sleep(10)
-    print('--- status ---')
-    print(panel('?action=status'))
+    print('--- err_probe (runtime errors visible) ---')
+    print(visit('http://maikeyy.x10.mx/err_probe.php'))
+    print('--- direct panel ---')
+    print(visit(PANEL_URL))
     b.close()
-print('PANEL DEPLOY DONE')
+print('PANEL DIAG DONE')
