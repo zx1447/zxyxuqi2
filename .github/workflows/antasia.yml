@@ -2,7 +2,7 @@ name: Antasia Peaceful renewal
 on:
   workflow_dispatch:
   schedule:
-    - cron: '19 */6 * * *'
+    - cron: '19 7 * * *'
 permissions:
   contents: read
 concurrency:
