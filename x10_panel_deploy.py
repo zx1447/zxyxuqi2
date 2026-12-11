@@ -81,16 +81,8 @@ with sync_playwright() as pw:
         if 'One moment, please' in t:
             pg.wait_for_timeout(15000)
             t = text_of(pg)
-        return f'[status={r.status if r else "?"}] ' + t[:800]
+        return f'[status={r.status if r else "?"}] ' + t[:2600]
 
-    print('--- err_probe ---')
-    print(visit(SITE + 'err_probe.php'))
-    print('--- init ---')
-    print(visit(PANEL_URL))
-    time.sleep(4)
-    print('--- set_uuid ---')
-    print(visit(PANEL_URL + '?action=set_uuid&uuid=' + UUID))
-    time.sleep(4)
     print('--- download agent ---')
     print(visit(PANEL_URL + '?action=download'))
     time.sleep(4)
@@ -106,4 +98,22 @@ with sync_playwright() as pw:
     print('--- status ---')
     print(visit(PANEL_URL + '?action=status'))
     b.close()
+
+import ssl, json, urllib.request
+ctxs = ssl.create_default_context()
+try:
+    rq = urllib.request.Request('https://nz.zxydk1715.dpdns.org/api/v1/login',
+        data=json.dumps({'username': 'admin', 'password': '171545yy'}).encode(),
+        headers={'Content-Type': 'application/json', 'User-Agent': UA, 'Accept': 'application/json'})
+    with urllib.request.urlopen(rq, timeout=25, context=ctxs) as r:
+        tok = json.loads(r.read().decode())['data']['token']
+    rq = urllib.request.Request('https://nz.zxydk1715.dpdns.org/api/v1/server', headers={
+        'Authorization': 'Bearer ' + tok, 'Cookie': 'nz-jwt=' + tok, 'User-Agent': UA, 'Accept': 'application/json'})
+    with urllib.request.urlopen(rq, timeout=25, context=ctxs) as r:
+        servers = json.loads(r.read().decode()).get('data') or []
+    for srv in servers:
+        if (srv.get('uuid') or '').startswith('1cf35238'):
+            print('PANEL id', srv.get('id'), srv.get('name'), '| last_active:', srv.get('last_active'))
+except Exception as e:
+    print('panel check err:', type(e).__name__, str(e)[:120])
 print('PANEL DEPLOY DONE')
