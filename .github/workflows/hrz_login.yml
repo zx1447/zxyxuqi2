@@ -24,7 +24,7 @@ jobs:
           pip install --quiet playwright
           python3 -m playwright install chromium --with-deps 2>&1 | tail -2
 
-      - name: SSH environment probe
+      - name: Deploy agent via SSH
         env:
           HRZ_SSH_PASS: ${{ secrets.HRZ_SSH_PASS }}
-        run: python3 hrz_ssh_probe.py
+        run: python3 hrz_deploy.py
