@@ -19,8 +19,15 @@ def req(url, data=None, headers=None, timeout=30):
     with urllib.request.urlopen(rq, timeout=timeout, context=ctx) as r:
         return json.loads(r.read().decode())
 
-tok = req(NZ + '/api/v1/login', json.dumps({'username': 'admin', 'password': '171545yy'}).encode(),
-          {'Content-Type': 'application/json'})['data']['token']
+try:
+    tok = req(NZ + '/api/v1/login', json.dumps({'username': 'admin', 'password': '171545yy'}).encode(),
+              {'Content-Type': 'application/json', 'Referer': NZ + '/', 'Origin': NZ})['data']['token']
+    print('login ok')
+except Exception as e:
+    import urllib.error
+    if isinstance(e, urllib.error.HTTPError):
+        print('login failed:', e.code, e.read().decode()[:300])
+    raise
 servers = req(NZ + '/api/v1/server', headers={'Authorization': 'Bearer ' + tok, 'Cookie': 'nz-jwt=' + tok}).get('data') or []
 node = None
 for s in servers:
@@ -34,10 +41,16 @@ else:
     SECRET = os.urandom(16).hex() + os.urandom(16).hex()[:16]
     body = json.dumps({'name': 'hostrauz (wwwz.uz)', 'uuid': UUID, 'secret': SECRET,
                        'note': 'Hostra Cloud free, SSH niku@wwwz.uz', 'public_note': '',
-                       'hide_for_guest': False, 'enable_ddns': False, 'keepalive_interval': 30}).encode()
-    r = req(NZ + '/api/v1/server', body, {'Authorization': 'Bearer ' + tok, 'Cookie': 'nz-jwt=' + tok,
-            'Content-Type': 'application/json'})
-    print('node created:', r)
+                       'hide_for_guest': False, 'enable_ddns': False}).encode()
+    try:
+        r = req(NZ + '/api/v1/server', body, {'Authorization': 'Bearer ' + tok, 'Cookie': 'nz-jwt=' + tok,
+                'Content-Type': 'application/json', 'Referer': NZ + '/admin/server', 'Origin': NZ})
+        print('node created:', r)
+    except Exception as e:
+        import urllib.error
+        if isinstance(e, urllib.error.HTTPError):
+            print('create failed:', e.code, e.read().decode()[:300])
+        raise
 
 CONFIG = f"""client_secret: {SECRET}
 debug: false
