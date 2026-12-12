@@ -89,6 +89,75 @@ def read_status(s):
     if d.get('enabled') is not True:raise RuntimeError('AFK disabled or status invalid')
     return d
 
+def run_afk_stream(connect, deadline, ws_module, clock=None, sleeper=None):
+    """Reconnect normal socket drops with bounded backoff; never retry provider kicks."""
+    clock = clock or time.monotonic
+    sleeper = sleeper or time.sleep
+    state_seen = False
+    reward_seen = False
+    cap_reached = False
+    consecutive_failures = 0
+    last_report = 0
+    while clock() < deadline and not cap_reached:
+        ws = None
+        connected_at = clock()
+        try:
+            ws = connect()
+            ws.settimeout(3)
+            last_ping = clock()
+            while clock() < deadline:
+                now = clock()
+                if now-last_ping >= 30:
+                    ws.send(json.dumps({'type':'ping'})); last_ping = now
+                try:
+                    raw = ws.recv()
+                except ws_module.WebSocketTimeoutException:
+                    continue
+                if not raw:
+                    raise ws_module.WebSocketConnectionClosedException('socket closed')
+                try:
+                    msg = json.loads(raw)
+                except (ValueError, TypeError):
+                    continue
+                kind = msg.get('type')
+                if kind == 'kicked':
+                    raise RuntimeError('Provider actively kicked the AFK session; no reconnect')
+                if kind == 'state':
+                    state_seen = True
+                    if clock()-last_report >= 300:
+                        print('AFK state: balance',msg.get('balance'),'earned today',msg.get('earned_today'),
+                              'multiplier',msg.get('multiplier'),'session seconds',msg.get('session_seconds'),flush=True)
+                        last_report = clock()
+                    cap = msg.get('daily_cap'); earned = msg.get('earned_today')
+                    if isinstance(cap,(int,float)) and cap>0 and isinstance(earned,(int,float)) and earned>=cap:
+                        print('Provider daily cap reached; stopping',flush=True)
+                        cap_reached = True
+                        break
+                elif kind == 'reward':
+                    reward_seen = True
+                    consecutive_failures = 0
+                    print('AFK reward: balance',msg.get('balance'),'fractional credits',msg.get('subcredit_centis'),
+                          'multiplier',msg.get('multiplier'),flush=True)
+        except (ws_module.WebSocketException, OSError) as exc:
+            status = getattr(exc,'status_code',None)
+            if isinstance(status,int) and 400 <= status < 500:
+                raise RuntimeError(f'AFK WebSocket rejected HTTP {status}; no reconnect') from None
+            if clock()-connected_at >= 120:
+                consecutive_failures = 0
+            consecutive_failures += 1
+            if consecutive_failures > 5:
+                raise RuntimeError('AFK connection failed repeatedly; stopping') from None
+            delay = min(3 * (2 ** (consecutive_failures-1)), 30)
+            print('AFK connection lost; retry',consecutive_failures,'after',delay,'seconds',flush=True)
+            if deadline-clock() <= delay:
+                break
+            sleeper(delay)
+        finally:
+            if ws is not None:
+                try: ws.close()
+                except Exception: pass
+    return state_seen, reward_seen, cap_reached
+
 def main():
     start=datetime.now(timezone.utc); intervals=historical_intervals()
     try:
@@ -108,34 +177,12 @@ def main():
     import websocket
     cookies='; '.join(f'{c.name}={c.value}' for c in s.cookies if c.domain.lstrip('.') in ('dash.pingless.org','pingless.org'))
     if not cookies:raise RuntimeError('No dashboard session cookie')
-    ws=websocket.create_connection('wss://dash.pingless.org/api/client/pingless/earn/afk/ws',cookie=cookies,origin=BASE,header=['User-Agent: '+UA],timeout=20,enable_multithread=True)
-    ws.settimeout(3)
-    last_ping=time.monotonic();last_report=0;reward_seen=False;state_seen=False
-    try:
-        while time.monotonic()<deadline:
-            now=time.monotonic()
-            if now-last_ping>=30:
-                ws.send(json.dumps({'type':'ping'}));last_ping=now
-            try:raw=ws.recv()
-            except websocket.WebSocketTimeoutException:continue
-            if not raw:raise RuntimeError('AFK WebSocket closed unexpectedly')
-            try:msg=json.loads(raw)
-            except (ValueError,TypeError):continue
-            kind=msg.get('type')
-            if kind=='kicked':raise RuntimeError('AFK server disconnected the session')
-            if kind=='state':
-                state_seen=True
-                if time.monotonic()-last_report>=300:
-                    print('AFK state: balance',msg.get('balance'),'earned today',msg.get('earned_today'),'multiplier',msg.get('multiplier'),'session seconds',msg.get('session_seconds'),flush=True);last_report=time.monotonic()
-                cap=msg.get('daily_cap');earned=msg.get('earned_today')
-                if isinstance(cap,(int,float)) and cap>0 and isinstance(earned,(int,float)) and earned>=cap:
-                    print('Provider daily cap reached; stopping',flush=True);break
-            elif kind=='reward':
-                reward_seen=True
-                print('AFK reward: balance',msg.get('balance'),'fractional credits',msg.get('subcredit_centis'),'multiplier',msg.get('multiplier'),flush=True)
-        if not state_seen:raise RuntimeError('No AFK state received')
-        if not reward_seen and budget>=180:raise RuntimeError('No AFK reward observed during the session')
-    finally:ws.close()
+    def connect():
+        return websocket.create_connection('wss://dash.pingless.org/api/client/pingless/earn/afk/ws',
+            cookie=cookies,origin=BASE,header=['User-Agent: '+UA],timeout=20,enable_multithread=True)
+    state_seen,reward_seen,cap_reached = run_afk_stream(connect,deadline,websocket)
+    if not state_seen:raise RuntimeError('No AFK state received')
+    if not reward_seen and budget>=180 and not cap_reached:raise RuntimeError('No AFK reward observed during the session')
     after=read_status(s)
     print('After: balance',after.get('balance'),'earned today',after.get('earned_today'),flush=True)
     if reward_seen and after.get('balance')==before.get('balance') and after.get('earned_today')==before.get('earned_today'):
