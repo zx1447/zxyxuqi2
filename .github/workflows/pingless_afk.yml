@@ -1,0 +1,35 @@
+name: PingLess AFK
+on:
+  schedule:
+    - cron: '11 0 * * *'
+    - cron: '11 7 * * *'
+    - cron: '11 14 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: pingless-afk
+  cancel-in-progress: false
+jobs:
+  afk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Checkout PingLess branch
+        uses: actions/checkout@v4
+        with:
+          ref: pingless
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        run: python -m pip install --quiet requests websocket-client
+      - name: Test daily budget and cooldown guards
+        run: python -m unittest -v test_pingless.py
+      - name: Earn credits
+        env:
+          PINGLESS_DISCORD_TOKEN: ${{ secrets.PINGLESS_DISCORD_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: python -u pingless_afk.py
