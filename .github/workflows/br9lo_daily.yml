@@ -1,0 +1,31 @@
+name: Br9lo daily free credits
+on:
+  schedule:
+    - cron: '23 6 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: br9lo-daily-credits
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: br9lo
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        run: python -m pip install 'requests>=2.31,<3' 'beautifulsoup4>=4.12,<5'
+      - name: Run safety tests
+        run: python -m unittest -v test_br9lo.py
+      - name: Check and claim free credits
+        env:
+          BR9LO_EMAIL: ${{ secrets.BR9LO_EMAIL }}
+          BR9LO_PASSWORD: ${{ secrets.BR9LO_PASSWORD }}
+        run: python -u br9lo_claim.py
