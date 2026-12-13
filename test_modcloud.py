@@ -43,6 +43,8 @@ class StatusTests(unittest.TestCase):
 class RenewalPlanTests(unittest.TestCase):
     def setUp(self):
         self.now = datetime(2026, 12, 13, 12, 0, tzinfo=timezone.utc)
+        patcher = patch.object(m, 'log')
+        patcher.start(); self.addCleanup(patcher.stop)
     def exp(self, seconds):
         return (self.now + timedelta(seconds=seconds)).isoformat()
     def test_later_wait_due_boundaries(self):
