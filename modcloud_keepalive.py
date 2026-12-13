@@ -9,16 +9,14 @@
     正常跳过；429 = 限流，明确报错
   - 全 HTTP 纯协议，无浏览器、无依赖
 """
-import base64
 import json
 import math
-import re
 import os
 import sys
 import time
 import urllib.error
 import urllib.request
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 API = "https://api.modvc.org"
 FB_KEY = "XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"
@@ -162,7 +160,7 @@ def parse_date(value):
 
 # Aim five minutes inside the provider's two-hour window, avoiding its boundary.
 TARGET_BEFORE_EXPIRY = 115 * 60
-MAX_WINDOW_WAIT = 5 * 60
+MAX_WINDOW_WAIT = 3 * 3600 + 55 * 60
 
 
 def renewal_plan(expires_at, now=None):
@@ -177,20 +175,33 @@ def renewal_plan(expires_at, now=None):
     return 'later', 0
 
 
+def login_api():
+    code, d = req(f"{API}/auth/login", "POST", {"email": EMAIL, "password": PASSWORD})
+    if code != 200 or not isinstance(d, dict) or not d.get('customToken'):
+        raise RuntimeError(f'login failed HTTP {code}')
+    code, fb = req(f"https://identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken?key={FB_KEY}",
+                   "POST", {"token": d['customToken'], "returnSecureToken": True})
+    if code != 200 or not isinstance(fb, dict) or not fb.get('idToken'):
+        raise RuntimeError(f'token exchange failed HTTP {code}')
+    return fb['idToken']
+
+
 def renew_when_due(token, slot, tier):
-    """Wait only near the window; re-read tier before any renewal POST."""
+    """For a near window wait, refresh auth, and recheck before one POST."""
     try:
         if str(tier.get('tier', '')).lower() != 'free':
             raise ValueError('not a free tier')
         before = tier.get('expiresAt')
         plan, delay = renewal_plan(before)
         if plan == 'later':
-            log('尚未接近续期窗口；不发送续期请求')
-            return True
+            log('续期窗口离现在较远；不发送续期请求')
+            return True, token
         if plan == 'wait':
-            log(f'即将进入续期窗口，等待 {delay} 秒；先检查应用')
+            log(f'下次四小时检查前进入续期窗口；等待 {delay} 秒，先检查应用')
             check_status(token, slot)
             time.sleep(delay)
+            # Firebase ID tokens last one hour: waiting can exceed their life.
+            token = login_api()
             code, tier = req(f"{API}/tier", token=token)
             if code != 200 or not isinstance(tier, dict) or tier.get('slotUid') != slot or str(tier.get('tier', '')).lower() != 'free':
                 raise ValueError('tier/slot could not be confirmed after wait')
@@ -198,107 +209,36 @@ def renew_when_due(token, slot, tier):
             plan, _ = renewal_plan(before)
             if plan != 'due':
                 log('复查发现到期时间或窗口已变化；本次不续期')
-                return True
+                return True, token
         log('已进入续期窗口，尝试一次免费续期')
         code, result = req(f"{API}/renew-free", "POST", {}, token=token, slot_uid=slot)
         if code == 200 and isinstance(result, dict) and result.get('success') is True:
             code2, after = req(f"{API}/tier", token=token, slot_uid=slot)
             if code2 == 200 and isinstance(after, dict) and parse_date(after.get('expiresAt')) > parse_date(before):
                 log(f"续期验证成功: expiresAt {before} -> {after['expiresAt']}")
-                return True
+                return True, token
             log('::error::无法验证续期后的到期时间是否延长')
-            return False
+            return False, token
         if code == 400 and isinstance(result, dict) and result.get('code') == 'EARLY_RENEWAL_BLOCKED':
             log('服务端判定尚未到续期窗口；等待下一次检查')
-            return True
+            return True, token
         detail = result.get('code') if isinstance(result, dict) else None
         log(f'::error::续期失败或结果未知 HTTP {code} code={detail}')
-        return False
+        return False, token
     except Exception as e:
         log(f'::error::续期检查失败或结果未知: {type(e).__name__}')
-        return False
-
-
-DYNAMIC_MARKER = '# MODCLOUD_DYNAMIC_CRON'
-GH_REPOSITORY = 'zx1447/zxyxuqi2'
-GH_WORKFLOW_PATH = '.github/workflows/modcloud_keepalive.yml'
-
-
-def target_cron(expires_at, now=None):
-    """Schedule daily UTC target; four-hour fallback remains independently active."""
-    now = now or datetime.now(timezone.utc)
-    if now.tzinfo is None:
-        raise ValueError('current time lacks timezone')
-    target = parse_date(expires_at).astimezone(timezone.utc) - timedelta(seconds=TARGET_BEFORE_EXPIRY)
-    if target <= now + timedelta(minutes=1):
-        target = now + timedelta(minutes=30)
-    if target.second or target.microsecond:
-        target = target.replace(second=0, microsecond=0) + timedelta(minutes=1)
-    return f'{target.minute} {target.hour} * * *'
-
-
-def rewrite_dynamic_cron(content, cron):
-    if not re.fullmatch(r'(?:[0-9]|[1-5][0-9]) (?:[0-9]|1[0-9]|2[0-3]) \* \* \*', cron):
-        raise ValueError('invalid dynamic cron')
-    pattern = r"(?m)^(\s*- cron: ')[^'\n]+(' +# MODCLOUD_DYNAMIC_CRON\s*)$"
-    result, n = re.subn(pattern, lambda m: m.group(1) + cron + m.group(2), content)
-    if n != 1:
-        raise ValueError('dynamic marker missing or ambiguous')
-    if "cron: '13 */4 * * *'" not in result:
-        raise ValueError('four-hour fallback missing')
-    return result
-
-
-def update_dynamic_schedule(expires_at):
-    """Update only the marked cron in the fixed main-branch workflow file."""
-    token = os.environ.get('MODCLOUD_GH_TOKEN', '')
-    repo = os.environ.get('GITHUB_REPOSITORY', '')
-    if not token or repo.lower() != GH_REPOSITORY.lower():
-        log('::error::动态调度缺少仓库令牌或仓库不匹配')
-        return False
-    url = f'https://api.github.com/repos/{GH_REPOSITORY}/contents/{GH_WORKFLOW_PATH}'
-    headers = {'Authorization': 'Bearer ' + token, 'Accept': 'application/vnd.github+json',
-               'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'ModCloud-scheduler'}
-    try:
-        cron = target_cron(expires_at)
-        request = urllib.request.Request(url + '?ref=main', headers=headers)
-        with urllib.request.urlopen(request, timeout=25) as response:
-            info = json.load(response)
-        if info.get('encoding') != 'base64' or not info.get('sha') or info.get('path') != GH_WORKFLOW_PATH:
-            raise ValueError('unexpected workflow response')
-        text = base64.b64decode(info['content']).decode('utf-8')
-        updated = rewrite_dynamic_cron(text, cron)
-        if updated == text:
-            log(f'动态续期检查时间已是 UTC {cron}，无需修改')
-            return True
-        payload = json.dumps({'message':'Adjust ModCloud expiry-aware schedule [skip ci]',
-                              'content':base64.b64encode(updated.encode()).decode(),
-                              'sha':info['sha'],'branch':'main'}).encode()
-        request = urllib.request.Request(url, data=payload, method='PUT', headers={**headers, 'Content-Type':'application/json'})
-        with urllib.request.urlopen(request, timeout=25) as response:
-            if response.status not in (200, 201):
-                raise ValueError('workflow update rejected')
-        log(f'已安排动态续期检查 UTC {cron}；四小时检查保留')
-        return True
-    except Exception as e:
-        log(f'::error::无法更新动态续期检查: {type(e).__name__}；四小时检查保留')
-        return False
+        return False, token
 
 
 def main():
     if not (EMAIL and PASSWORD):
         log("::error::缺少 MODCLOUD_EMAIL/MODCLOUD_PASSWORD")
         return 1
-    code, d = req(f"{API}/auth/login", "POST", {"email": EMAIL, "password": PASSWORD})
-    if code != 200 or not d.get("customToken"):
-        log(f"::error::登录失败 HTTP {code}")
+    try:
+        idt = login_api()
+    except Exception as e:
+        log(f"::error::登录失败: {type(e).__name__}")
         return 1
-    code, fb = req(f"https://identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken?key={FB_KEY}",
-                   "POST", {"token": d["customToken"], "returnSecureToken": True})
-    if code != 200 or "idToken" not in fb:
-        log(f"::error::Firebase 换 token 失败 HTTP {code}")
-        return 1
-    idt = fb["idToken"]
     log("登录成功")
     code, tier = req(f"{API}/tier", token=idt)
     if code != 200 or not isinstance(tier, dict) or not tier.get("slotUid"):
@@ -307,21 +247,11 @@ def main():
     slot = tier["slotUid"]
     before = tier.get("expiresAt")
     log(f"当前: tier={tier.get('tier')} expiresAt={before} slot={slot} ({tier.get('slotName')})")
-    renewal_ok = renew_when_due(idt, slot, tier)
+    renewal_ok, idt = renew_when_due(idt, slot, tier)
     # Check/start even if the renewal was skipped or failed.
     status_ok = check_status(idt, slot)
-    scheduling_ok = True
-    if os.environ.get('GITHUB_ACTIONS') == 'true':
-        # Re-read after renewal: the due time may have changed in this run.
-        try:
-            code, latest = req(f"{API}/tier", token=idt)
-            if code != 200 or not isinstance(latest, dict) or latest.get('slotUid') != slot or str(latest.get('tier','')).lower() != 'free':
-                raise ValueError('updated tier cannot be confirmed')
-            scheduling_ok = update_dynamic_schedule(latest.get('expiresAt'))
-        except Exception as e:
-            log(f'::error::无法安排动态检查: {type(e).__name__}；四小时检查保留')
-            scheduling_ok = False
-    return 0 if renewal_ok and status_ok and scheduling_ok else 1
+    return 0 if renewal_ok and status_ok else 1
+
 
 
 if __name__ == "__main__":
