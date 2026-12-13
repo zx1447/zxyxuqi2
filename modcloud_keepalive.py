@@ -10,11 +10,13 @@
   - 全 HTTP 纯协议，无浏览器、无依赖
 """
 import json
+import math
 import os
 import sys
 import time
 import urllib.error
 import urllib.request
+from datetime import datetime, timezone
 
 API = "https://api.modvc.org"
 FB_KEY = "XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"
@@ -156,6 +158,65 @@ def parse_date(value):
     return result
 
 
+# Aim five minutes inside the provider's two-hour window, avoiding its boundary.
+TARGET_BEFORE_EXPIRY = 115 * 60
+MAX_WINDOW_WAIT = 25 * 60
+
+
+def renewal_plan(expires_at, now=None):
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        raise ValueError('current time lacks timezone')
+    seconds_until_target = (parse_date(expires_at) - now).total_seconds() - TARGET_BEFORE_EXPIRY
+    if seconds_until_target <= 0:
+        return 'due', 0
+    if seconds_until_target <= MAX_WINDOW_WAIT:
+        return 'wait', math.ceil(seconds_until_target)
+    return 'later', 0
+
+
+def renew_when_due(token, slot, tier):
+    """Wait only near the window; re-read tier before any renewal POST."""
+    try:
+        if str(tier.get('tier', '')).lower() != 'free':
+            raise ValueError('not a free tier')
+        before = tier.get('expiresAt')
+        plan, delay = renewal_plan(before)
+        if plan == 'later':
+            log('尚未接近续期窗口；不发送续期请求')
+            return True
+        if plan == 'wait':
+            log(f'即将进入续期窗口，等待 {delay} 秒；先检查应用')
+            check_status(token, slot)
+            time.sleep(delay)
+            code, tier = req(f"{API}/tier", token=token)
+            if code != 200 or not isinstance(tier, dict) or tier.get('slotUid') != slot or str(tier.get('tier', '')).lower() != 'free':
+                raise ValueError('tier/slot could not be confirmed after wait')
+            before = tier.get('expiresAt')
+            plan, _ = renewal_plan(before)
+            if plan != 'due':
+                log('复查发现到期时间或窗口已变化；本次不续期')
+                return True
+        log('已进入续期窗口，尝试一次免费续期')
+        code, result = req(f"{API}/renew-free", "POST", {}, token=token, slot_uid=slot)
+        if code == 200 and isinstance(result, dict) and result.get('success') is True:
+            code2, after = req(f"{API}/tier", token=token, slot_uid=slot)
+            if code2 == 200 and isinstance(after, dict) and parse_date(after.get('expiresAt')) > parse_date(before):
+                log(f"续期验证成功: expiresAt {before} -> {after['expiresAt']}")
+                return True
+            log('::error::无法验证续期后的到期时间是否延长')
+            return False
+        if code == 400 and isinstance(result, dict) and result.get('code') == 'EARLY_RENEWAL_BLOCKED':
+            log('服务端判定尚未到续期窗口；等待下一次检查')
+            return True
+        detail = result.get('code') if isinstance(result, dict) else None
+        log(f'::error::续期失败或结果未知 HTTP {code} code={detail}')
+        return False
+    except Exception as e:
+        log(f'::error::续期检查失败或结果未知: {type(e).__name__}')
+        return False
+
+
 def main():
     if not (EMAIL and PASSWORD):
         log("::error::缺少 MODCLOUD_EMAIL/MODCLOUD_PASSWORD")
@@ -178,23 +239,7 @@ def main():
     slot = tier["slotUid"]
     before = tier.get("expiresAt")
     log(f"当前: tier={tier.get('tier')} expiresAt={before} slot={slot} ({tier.get('slotName')})")
-    renewal_ok = False
-    try:
-        code, result = req(f"{API}/renew-free", "POST", {}, token=idt, slot_uid=slot)
-        if code == 200 and result.get("success") is True:
-            code2, after = req(f"{API}/tier", token=idt, slot_uid=slot)
-            if code2 == 200 and parse_date(after.get("expiresAt")) > parse_date(before):
-                log(f"续期验证成功: expiresAt {before} -> {after['expiresAt']}")
-                renewal_ok = True
-            else:
-                log("::error::无法验证续期后的到期时间是否延长")
-        elif code == 400 and result.get("code") == "EARLY_RENEWAL_BLOCKED":
-            log("未到续期窗口，本次跳过续期")
-            renewal_ok = True
-        else:
-            log(f"::error::续期失败或结果未知 HTTP {code} code={result.get('code')}")
-    except Exception as e:
-        log(f"::error::续期失败或结果未知: {type(e).__name__}")
+    renewal_ok = renew_when_due(idt, slot, tier)
     # Check/start even if the renewal was skipped or failed.
     status_ok = check_status(idt, slot)
     return 0 if renewal_ok and status_ok else 1
