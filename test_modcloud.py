@@ -1,10 +1,13 @@
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, MagicMock
+import base64, json
 from datetime import datetime, timedelta, timezone
 import modcloud_keepalive as m
 
 class StatusTests(unittest.TestCase):
     def setUp(self):
+        env = patch.dict(m.os.environ, {'GITHUB_ACTIONS':'false'})
+        env.start(); self.addCleanup(env.stop)
         for name in ('log','time.sleep'):
             patcher = patch.object(m, 'log') if name == 'log' else patch('modcloud_keepalive.time.sleep')
             patcher.start(); self.addCleanup(patcher.stop)
@@ -43,6 +46,8 @@ class StatusTests(unittest.TestCase):
 class RenewalPlanTests(unittest.TestCase):
     def setUp(self):
         self.now = datetime(2026, 12, 13, 12, 0, tzinfo=timezone.utc)
+        env = patch.dict(m.os.environ, {'GITHUB_ACTIONS':'false'})
+        env.start(); self.addCleanup(env.stop)
         patcher = patch.object(m, 'log')
         patcher.start(); self.addCleanup(patcher.stop)
     def exp(self, seconds):
@@ -80,5 +85,38 @@ class RenewalPlanTests(unittest.TestCase):
     def test_early_block_still_checks_status(self):
         responses=[(200,{'customToken':'x'}),(200,{'idToken':'x'}),(200,{'slotUid':'s','tier':'free','expiresAt':'2026-01-01T00:00:00Z'}),(400,{'code':'EARLY_RENEWAL_BLOCKED'}),(200,{'status':'running'})]
         with patch.object(m,'EMAIL','e'),patch.object(m,'PASSWORD','p'),patch.object(m,'req',side_effect=responses): self.assertEqual(m.main(),0)
+
+class DynamicScheduleTests(unittest.TestCase):
+    def setUp(self): self.now=datetime(2026,12,13,12,0,tzinfo=timezone.utc)
+    def test_target_rounds_up_and_midnight(self):
+        self.assertEqual(m.target_cron('2026-12-14T04:02:56Z', self.now), '8 2 * * *')
+        self.assertEqual(m.target_cron('2026-12-14T01:00:00Z', self.now), '5 23 * * *')
+    def test_past_target_retries_in_30_minutes(self):
+        self.assertEqual(m.target_cron('2026-12-13T12:30:00Z',self.now),'30 12 * * *')
+    def test_rewrite_preserves_four_hour_fallback(self):
+        src="  - cron: '13 */4 * * *'\n  - cron: '2 0 * * *' # MODCLOUD_DYNAMIC_CRON\n"
+        out=m.rewrite_dynamic_cron(src,'8 2 * * *')
+        self.assertIn("cron: '13 */4 * * *'",out);self.assertIn("cron: '8 2 * * *' # MODCLOUD_DYNAMIC_CRON",out)
+    def test_wrong_or_repeated_marker_fails(self):
+        with self.assertRaises(ValueError):m.rewrite_dynamic_cron("  - cron: '0 0 * * *'\n",'8 2 * * *')
+        with self.assertRaises(ValueError):m.rewrite_dynamic_cron("  - cron: '13 */4 * * *'\n  - cron: '0 0 * * *' # MODCLOUD_DYNAMIC_CRON\n" * 2,'8 2 * * *')
+    def test_invalid_cron_fails(self):
+        with self.assertRaises(ValueError):m.rewrite_dynamic_cron('anything','0 24 * * *')
+    def test_github_schedule_write_only_expected_file(self):
+        source="on:\n  schedule:\n    - cron: '13 */4 * * *'\n    - cron: '0 0 * * *' # MODCLOUD_DYNAMIC_CRON\n"
+        info={'encoding':'base64','sha':'abc','path':m.GH_WORKFLOW_PATH,'content':base64.b64encode(source.encode()).decode()}
+        response=MagicMock();response.__enter__.return_value.read.return_value=json.dumps(info).encode()
+        response2=MagicMock();response2.__enter__.return_value.status=200
+        with patch.dict(m.os.environ,{'GITHUB_REPOSITORY':m.GH_REPOSITORY,'MODCLOUD_GH_TOKEN':'secret'}),patch.object(m,'target_cron',return_value='8 2 * * *'),patch.object(m.urllib.request,'urlopen',side_effect=[response,response2]) as request,patch.object(m,'log'):
+            self.assertTrue(m.update_dynamic_schedule('2026-12-14T04:02:56Z'))
+            self.assertEqual(request.call_count,2)
+            put=request.call_args_list[1].args[0]
+            self.assertEqual(put.get_method(),'PUT')
+            self.assertTrue(put.full_url.endswith('/contents/'+m.GH_WORKFLOW_PATH))
+            payload=json.loads(put.data);self.assertEqual(payload['sha'],'abc');self.assertEqual(payload['branch'],'main')
+            self.assertIn("cron: '8 2 * * *' # MODCLOUD_DYNAMIC_CRON",base64.b64decode(payload['content']).decode())
+    def test_mismatch_repository_no_network(self):
+        with patch.dict(m.os.environ,{'GITHUB_REPOSITORY':'other/repo','MODCLOUD_GH_TOKEN':'secret'}),patch.object(m.urllib.request,'urlopen') as request,patch.object(m,'log'):
+            self.assertFalse(m.update_dynamic_schedule('2026-12-14T04:02:56Z'));request.assert_not_called()
 
 if __name__ == '__main__': unittest.main()
