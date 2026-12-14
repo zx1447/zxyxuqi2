@@ -4,6 +4,7 @@
 输入（env）：
   PROXY_SOURCES  逗号分隔的来源，可为 vless:// 直链或 http(s) 订阅（base64 或明文）
   PROXY_PICK     节点名正则（如 'PL|Poland|波兰'、'DE|Germany|德国'）；不匹配则取第一个
+  PROXY_INDEX    可选的零基节点索引；越界时报错，不回退第一个
   PROXY_PORT     本地 http 入站端口（socks5 = PROXY_PORT+1），默认 17890
   PROXY_OUT      配置输出路径，默认 /tmp/home-proxy.json
 输出：
@@ -82,6 +83,20 @@ def parse(entry):
     }
 
 
+def select_node(nodes, pick='', index=''):
+    if not nodes:
+        raise ValueError('no nodes')
+    if index != '':
+        if not index.isdigit() or int(index) >= len(nodes):
+            raise ValueError('proxy index unavailable')
+        return nodes[int(index)]
+    if pick:
+        for node in nodes:
+            if re.search(pick, node['name'], re.I):
+                return node
+    return nodes[0]
+
+
 def main():
     sources = [s.strip() for s in os.environ.get("PROXY_SOURCES", "").split(",") if s.strip()]
     if not sources:
@@ -112,16 +127,10 @@ def main():
     print(f"  订阅共 {len(nodes)} 个可用节点:")
     for n in nodes:
         print(f"    - {n['name'][:60]} ({n['host']})")
-    chosen = None
-    if pick:
-        for n in nodes:
-            if re.search(pick, n["name"], re.I):
-                chosen = n
-                break
-        if not chosen:
-            print(f"  ⚠️ 无匹配 /{pick}/ 的节点，取第一个")
-    if not chosen:
-        chosen = nodes[0]
+    try:
+        chosen = select_node(nodes, pick, os.environ.get('PROXY_INDEX', '').strip())
+    except (ValueError, re.error) as e:
+        fail(str(e))
 
     config = {
         "log": {"loglevel": "warning"},

@@ -2,6 +2,7 @@ import unittest
 from datetime import datetime,timezone
 from unittest.mock import Mock,patch
 import ramnaym_renew as r
+import proxy_builder as pb
 class Tests(unittest.TestCase):
  def test_expiry(self):
   self.assertEqual(r.parse_expiry('2026-12-06T05:36:08Z'),datetime(2026,12,6,5,36,8,tzinfo=timezone.utc))
@@ -38,4 +39,14 @@ class NavigationTests(unittest.TestCase):
  def test_rejects_wrong_host_and_timeout(self):
   page=Mock();page.url='https://not-blitz-ly.com/ramnaym-renew';page.context.pages=[page]
   with self.assertRaisesRegex(RuntimeError,'did not open'):r.wait_for_sponsor_page(page,timeout=0)
+class ProxyChoiceTests(unittest.TestCase):
+ def test_index_selects_distinct_node(self):
+  nodes=[{'name':'first'},{'name':'second'}]
+  self.assertEqual(pb.select_node(nodes,index='1')['name'],'second')
+ def test_out_of_range_does_not_fall_back(self):
+  with self.assertRaises(ValueError):pb.select_node([{'name':'first'}],index='1')
+ def test_regex_and_default_preserved(self):
+  nodes=[{'name':'first'},{'name':'second'}]
+  self.assertEqual(pb.select_node(nodes,pick='second')['name'],'second')
+  self.assertEqual(pb.select_node(nodes)['name'],'first')
 if __name__=='__main__':unittest.main()

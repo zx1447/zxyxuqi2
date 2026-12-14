@@ -7,3 +7,5 @@ The workflow checks every 12 hours (`47 */12 * * *`) and may also be run manuall
 Credentials belong in GitHub Secrets `RAMNAYM_USERNAME` and `RAMNAYM_PASSWORD`; do not commit login credentials, cookies, or one-time renewal URLs. Automation policy for this particular sponsored flow is not explicitly confirmed. The site's acceptable-use policy prohibits click fraud and bypassing restrictions; automated use may carry account risk. Do not claim ad views or fabricate traffic. GitHub-hosted runner policies may also limit unrelated automation.
 
 Two consecutive successful renewals were observed about 80 seconds apart. No published cooldown was found, but the observations do not prove no rate limits exist.
+
+The configured proxy nodes are tested sequentially; if none connect, the workflow falls back to direct connection. Challenges are not bypassed; expiry must actually advance.
