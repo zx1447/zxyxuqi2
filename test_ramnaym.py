@@ -25,4 +25,17 @@ class Tests(unittest.TestCase):
  @patch.object(r,'state',side_effect=['offline','running'])
  def test_offline_one_start(self,state,on_manage):
   page=Mock();form=page.locator.return_value;form.count.return_value=1;r.ensure_running(page);form.locator.return_value.click.assert_called_once()
+class NavigationTests(unittest.TestCase):
+ def test_waits_for_delayed_main_navigation(self):
+  page=Mock();page.url='https://ramnaymcloud.com/manage/2214';page.context.pages=[page]
+  def navigate(_):page.url='https://blitz-ly.com/ramnaym-renew?private=hidden'
+  page.wait_for_timeout.side_effect=navigate
+  self.assertIs(r.wait_for_sponsor_page(page),page);page.wait_for_timeout.assert_called_once()
+ def test_accepts_popup_after_delay(self):
+  page=Mock();page.url='https://ramnaymcloud.com/manage/2214';popup=Mock();popup.url='about:blank';page.context.pages=[page,popup]
+  page.wait_for_timeout.side_effect=lambda _:setattr(popup,'url','https://blitz-ly.com/ramnaym-renew')
+  self.assertIs(r.wait_for_sponsor_page(page),popup)
+ def test_rejects_wrong_host_and_timeout(self):
+  page=Mock();page.url='https://not-blitz-ly.com/ramnaym-renew';page.context.pages=[page]
+  with self.assertRaisesRegex(RuntimeError,'did not open'):r.wait_for_sponsor_page(page,timeout=0)
 if __name__=='__main__':unittest.main()

@@ -77,18 +77,29 @@ def diag_dump(page,tag):
     except Exception:pass
 
 
+def wait_for_sponsor_page(page, timeout=20):
+    """Allow the actual navigation or popup to finish; never accept another host."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        for candidate in list(page.context.pages):
+            try:
+                u = urlparse(candidate.url)
+                if u.scheme == 'https' and u.hostname == 'blitz-ly.com' and u.path == '/ramnaym-renew':
+                    return candidate
+            except Exception:
+                pass
+        page.wait_for_timeout(250)
+    raise RuntimeError('Sponsored renewal page did not open on the expected host')
+
+
 def sponsored_pass(page,attempt):
     """赞助页一轮：等倒计时→继续→关闭。2026-12-08 23:48 run 在
     'waiting for the real countdown' 后 35s 超时且无诊断；改为 150s 轮询、
     兼容 target=_blank 新标签页、失败时 dump 页面状态。
     page 恒为 manage 页；赞助页可能是本页跳转，也可能是新标签。"""
-    sponsor=page
-    tabs=[p for p in page.context.pages if (urlparse(p.url).hostname or '')=='blitz-ly.com' and p is not page]
-    if tabs:
-        sponsor=tabs[0];print('Sponsored page opened in a new tab; using it.',flush=True)
-    u=urlparse(sponsor.url)
-    if u.scheme!='https' or u.hostname!='blitz-ly.com' or u.path!='/ramnaym-renew':
-        raise RuntimeError(f'Unexpected sponsored renewal page: {sponsor.url[:90]}')
+    sponsor=wait_for_sponsor_page(page)
+    if sponsor is not page:
+        print('Sponsored page opened in a new tab; using it.',flush=True)
     print('Sponsored renewal page opened; waiting for the real countdown.',flush=True)
     # 记录赞助页请求与 console 错误（12-09 实证 blitz-ly 加了 CF 保护）
     seen=[]
