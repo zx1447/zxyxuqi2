@@ -38,4 +38,5 @@ jobs:
         env:
           MODCLOUD_EMAIL: ${{ secrets.MODCLOUD_EMAIL }}
           MODCLOUD_PASSWORD: ${{ secrets.MODCLOUD_PASSWORD }}
+          MODCLOUD_FIREBASE_API_KEY: ${{ secrets.MODCLOUD_FIREBASE_API_KEY }}
         run: python3 modcloud_keepalive.py
