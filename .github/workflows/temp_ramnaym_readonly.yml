@@ -1,0 +1,39 @@
+name: RamNaym read-only renewal diagnostic
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ramnaym
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          python -m pip install --quiet 'camoufox[geoip]'
+          python -m camoufox fetch
+      - name: Read project and renewal entry only
+        env:
+          RAMNAYM_USERNAME: ${{ secrets.RAMNAYM_USERNAME }}
+          RAMNAYM_PASSWORD: ${{ secrets.RAMNAYM_PASSWORD }}
+        run: |
+          python - <<'PYCODE'
+          import json
+          from urllib.parse import urlsplit
+          from camoufox.sync_api import Camoufox
+          import ramnaym_renew as r
+          with Camoufox(headless=True,humanize=True) as browser:
+              ctx=browser.new_context(viewport={'width':1366,'height':900},locale='en-US');page=ctx.new_page()
+              r.login(page);r.on_manage(page)
+              print('EXPIRY_UTC',r.expiry(page).isoformat());print('PANEL_STATE',r.state(page))
+              data=page.evaluate("""()=>({links:[...document.querySelectorAll('a')].filter(e=>/renew|sponsor|free/i.test((e.innerText||'')+' '+(e.getAttribute('href')||''))).map(e=>({text:(e.innerText||'').trim().slice(0,90),href:e.href,target:e.target,download:e.hasAttribute('download')})),buttons:[...document.querySelectorAll('button')].filter(e=>/renew|sponsor|free/i.test(e.innerText||'')).map(e=>({text:(e.innerText||'').trim().slice(0,90),disabled:e.disabled})),banners:[...document.querySelectorAll('[id*=renew],[id*=Renew]')].map(e=>({id:e.id,text:(e.innerText||'').trim().slice(0,120)})).slice(0,15)})""")
+              for x in data['links']:
+                  u=urlsplit(x.pop('href',''));x['href_origin_path']=u.scheme+'://'+u.netloc+u.path if u.scheme in ('http','https') else 'none'
+              print('RENEW_UI',json.dumps(data,ensure_ascii=False))
+              ctx.close()
+          PYCODE
