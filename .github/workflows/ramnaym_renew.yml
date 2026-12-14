@@ -34,7 +34,7 @@ jobs:
             cat /tmp/ramnaym-tests.log
             exit 1
           fi
-          echo '8 simulated tests passed.'
+          echo '11 simulated tests passed.'
 
       # 12-09 实证：数据中心 IP + 裸 Chromium 过不了 blitz-ly 的交互式
       # Turnstile（20+ 次坐标点击 token 永远不来）→ 复用 balkanpro 的
@@ -47,31 +47,37 @@ jobs:
           AFK_SUBSCRIPTION_URL: ${{ secrets.AFK_SUBSCRIPTION_URL }}
         run: |
           export PROXY_SOURCES="$BALKANPRO_SUBSCRIPTION_URL,$BLINKY_VLESS_URL,$BLINKY_SUBSCRIPTION_URL,$AFK_SUBSCRIPTION_URL"
-          export PROXY_PICK=''
-          export PROXY_PORT=17890
-          export PROXY_OUT=/tmp/home-proxy.json
-          if ! python3 proxy_builder.py; then
-            echo "::warning::家宽节点解析失败，降级直连"
-            echo "HOME_PROXY=" >> "$GITHUB_ENV"
-            exit 0
-          fi
+          export PROXY_PICK='' PROXY_PORT=17890 PROXY_OUT=/tmp/home-proxy.json
           curl -fsSL -o /tmp/xray.zip https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-64.zip
           echo 'b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82  /tmp/xray.zip' | sha256sum -c -
           unzip -qo /tmp/xray.zip xray -d /tmp/xray && chmod +x /tmp/xray/xray
-          /tmp/xray/xray run -test -config /tmp/home-proxy.json >/dev/null
-          nohup /tmp/xray/xray run -config /tmp/home-proxy.json >/tmp/xray.log 2>&1 &
           ok=0
-          for i in $(seq 1 12); do
-            if curl -fsS --max-time 8 -x http://127.0.0.1:17890 https://www.cloudflare.com/cdn-cgi/trace >/dev/null; then ok=1; break; fi
-            sleep 1
+          for i in $(seq 0 7); do
+            export PROXY_INDEX="$i"
+            if ! python3 proxy_builder.py >/tmp/ramnaym-proxy-build.log 2>&1; then
+              echo "No more usable proxy nodes at index $i"
+              break
+            fi
+            if ! /tmp/xray/xray run -test -config /tmp/home-proxy.json >/dev/null 2>&1; then
+              echo "Proxy node $i has invalid configuration"
+              continue
+            fi
+            nohup /tmp/xray/xray run -config /tmp/home-proxy.json >/tmp/xray.log 2>&1 &
+            proxy_pid=$!
+            sleep 2
+            if curl -fsS --max-time 10 -x http://127.0.0.1:17890 https://www.cloudflare.com/cdn-cgi/trace >/dev/null 2>&1; then
+              echo "Proxy node $i connected"
+              ok=1
+              break
+            fi
+            echo "Proxy node $i unavailable; checking next node"
+            kill "$proxy_pid" 2>/dev/null || true
+            wait "$proxy_pid" 2>/dev/null || true
           done
           if [ "$ok" = "1" ]; then
             echo "HOME_PROXY=socks5://127.0.0.1:17891" >> "$GITHUB_ENV"
-            echo "=== 家宽出口 IP ==="
-            curl -fsS --max-time 10 -x http://127.0.0.1:17890 https://www.cloudflare.com/cdn-cgi/trace | grep -E '^(ip|loc|warp)=' || true
-            echo "家宽代理连通 ✓"
           else
-            echo "::warning::家宽代理未连通，降级直连"
+            echo "::warning::所有代理节点均未连通，降级直连"
             echo "HOME_PROXY=" >> "$GITHUB_ENV"
           fi
 
