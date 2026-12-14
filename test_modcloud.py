@@ -7,9 +7,14 @@ class StatusTests(unittest.TestCase):
     def setUp(self):
         env = patch.dict(m.os.environ, {'GITHUB_ACTIONS':'false'})
         env.start(); self.addCleanup(env.stop)
+        key = patch.object(m, 'FB_KEY', 'test-placeholder-key')
+        key.start(); self.addCleanup(key.stop)
         for name in ('log','time.sleep'):
             patcher = patch.object(m, 'log') if name == 'log' else patch('modcloud_keepalive.time.sleep')
             patcher.start(); self.addCleanup(patcher.stop)
+    def test_missing_firebase_key_fails_before_network(self):
+        with patch.object(m,'EMAIL','e'), patch.object(m,'PASSWORD','p'), patch.object(m,'FB_KEY',''), patch.object(m,'req') as request:
+            self.assertEqual(m.main(),1);request.assert_not_called()
     def test_running_no_start(self):
         with patch.object(m, 'req', return_value=(200, {'status':'running'})) as request:
             self.assertTrue(m.check_status('token','slot'));self.assertEqual(request.call_count, 1)
@@ -47,6 +52,8 @@ class RenewalPlanTests(unittest.TestCase):
         self.now = datetime(2026, 12, 13, 12, 0, tzinfo=timezone.utc)
         env = patch.dict(m.os.environ, {'GITHUB_ACTIONS':'false'})
         env.start(); self.addCleanup(env.stop)
+        key = patch.object(m, 'FB_KEY', 'test-placeholder-key')
+        key.start(); self.addCleanup(key.stop)
         patcher = patch.object(m, 'log')
         patcher.start(); self.addCleanup(patcher.stop)
     def exp(self, seconds):

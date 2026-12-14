@@ -1,9 +1,11 @@
 # ModCloud 续期与启动
 
-代码在 `modcloud` 分支，工作流在 main；认证只使用 `MODCLOUD_EMAIL` / `MODCLOUD_PASSWORD` Secrets。
+代码在 `modcloud` 分支，工作流在 main；认证从 `MODCLOUD_EMAIL`、`MODCLOUD_PASSWORD` 和 `MODCLOUD_FIREBASE_API_KEY` Secrets 读取。Firebase Web API key 来自服务商公开前端；发生变更时需同步更新 Secret。
 
 - 免费套餐只有最后两小时可续期；如果续期成功，对比前后到期时间。POST 结果未知不盲目重试。
 - 续期成功、未到窗口、失败后都会检查应用；已运行不重复启动，正在启动或排队时只等待。若明确停止且项目文件非空，尝试启动当前 slot 的现有应用，采用站点已有运行配置并复查状态；只把实际 `running` 记为启动成功。
 - `purged`、空文件、状态未知均不启动或重建；若站点要求广告或验证，则报告错误，不跳过或伪造。
 - 固定每 4 小时检查一次。如果续期窗口预计在未来 3 小时 55 分钟内，将先检查应用，在本轮等待到期前约 115 分钟，重新登录并复查到期时间，然后最多续期一次；不在窗口时不发送续期请求。等待期间 GitHub Actions runner 会持续占用。
 - GitHub 定时可能延迟或漏跑，无法保证精准或不中断。等待被取消或超时时，下次四小时检查会重新计算。
+
+- 曾出现在历史提交的 Firebase Web API key 仍存在于 Git 历史。仅移出当前文件不会清除历史或撤销该 key；由服务商负责其 Firebase key 的限制与轮换。

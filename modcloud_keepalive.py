@@ -19,7 +19,7 @@ import urllib.request
 from datetime import datetime, timezone
 
 API = "https://api.modvc.org"
-FB_KEY = "XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"
+FB_KEY = os.environ.get("MODCLOUD_FIREBASE_API_KEY", "").strip()
 ORIGIN = "https://dash.modcloud.dev"
 EMAIL = os.environ.get("MODCLOUD_EMAIL", "")
 PASSWORD = os.environ.get("MODCLOUD_PASSWORD", "")
@@ -61,7 +61,7 @@ def req(url, method="GET", body=None, token=None, retries=3, slot_uid=None):
                 return e.code, {"raw": raw[:300]}
         except Exception as e:  # noqa: BLE001
             last = e
-            log(f"  [网络重试 {i + 1}/{retries}] {type(e).__name__}: {e}")
+            log(f"  [网络重试 {i + 1}/{retries}] {type(e).__name__}")
             time.sleep(2 + i * 2)
     raise last
 
@@ -231,8 +231,8 @@ def renew_when_due(token, slot, tier):
 
 
 def main():
-    if not (EMAIL and PASSWORD):
-        log("::error::缺少 MODCLOUD_EMAIL/MODCLOUD_PASSWORD")
+    if not (EMAIL and PASSWORD and FB_KEY):
+        log("::error::缺少 MODCLOUD_EMAIL、MODCLOUD_PASSWORD 或 MODCLOUD_FIREBASE_API_KEY")
         return 1
     try:
         idt = login_api()
