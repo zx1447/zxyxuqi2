@@ -34,7 +34,7 @@ jobs:
             cat /tmp/ramnaym-tests.log
             exit 1
           fi
-          echo '5 simulated tests passed.'
+          echo '8 simulated tests passed.'
 
       # 12-09 实证：数据中心 IP + 裸 Chromium 过不了 blitz-ly 的交互式
       # Turnstile（20+ 次坐标点击 token 永远不来）→ 复用 balkanpro 的
