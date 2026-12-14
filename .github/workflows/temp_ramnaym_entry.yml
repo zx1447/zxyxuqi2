@@ -1,0 +1,49 @@
+name: RamNaym renewal entry diagnostic
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ramnaym
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          python -m pip install --quiet 'camoufox[geoip]'
+          python -m camoufox fetch
+      - name: Open official renewal entry only
+        env:
+          RAMNAYM_USERNAME: ${{ secrets.RAMNAYM_USERNAME }}
+          RAMNAYM_PASSWORD: ${{ secrets.RAMNAYM_PASSWORD }}
+        run: |
+          python - <<'PYCODE'
+          import json
+          from urllib.parse import urlsplit
+          from camoufox.sync_api import Camoufox
+          import ramnaym_renew as r
+          def clean(url):
+              u=urlsplit(url);return (u.scheme+'://'+u.netloc+u.path)[:180]
+          with Camoufox(headless=True,humanize=True) as browser:
+              ctx=browser.new_context(viewport={'width':1366,'height':900},locale='en-US');page=ctx.new_page()
+              r.login(page);r.on_manage(page)
+              print('BEFORE_EXPIRY',r.expiry(page).isoformat(),'STATE',r.state(page))
+              responses=[]
+              def record(x):
+                  if x.request.is_navigation_request():responses.append((x.status,clean(x.url)))
+              page.on('response',record)
+              try:
+                  page.get_by_role('link',name='Renew Free for 24 hours').first.click(timeout=15000)
+                  page.wait_for_timeout(7000)
+                  print('AFTER_PATH',clean(page.url),'TITLE',page.title()[:100])
+                  print('NAV_RESPONSES',json.dumps(responses[-8:]))
+                  print('TABS',json.dumps([clean(p.url) for p in ctx.pages]))
+                  print('NOTICES',json.dumps(page.evaluate("""()=>[...document.querySelectorAll('[role=alert],.alert,.toast,[class*=flash],[class*=notice]')].map(e=>(e.innerText||'').trim().slice(0,160)).filter(Boolean).slice(0,10)""")))
+              except Exception as e:print('ENTRY_ERROR',type(e).__name__)
+              ctx.close()
+          PYCODE
