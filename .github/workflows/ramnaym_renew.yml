@@ -1,7 +1,6 @@
 name: RamNaym Cloud renewal
 on:
-  schedule:
-    - cron: '47 */12 * * *'
+  # Schedule held until RAMNAYM_USERNAME and RAMNAYM_PASSWORD are restored.
   workflow_dispatch:
 permissions:
   contents: read
