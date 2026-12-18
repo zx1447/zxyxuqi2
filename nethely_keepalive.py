@@ -4,7 +4,7 @@ report panel status. Never exits non-zero (scheduler noise stays clean)."""
 import json, time, urllib.request, ssl, sys
 
 PANEL = 'https://nz.zxydk1715.dpdns.org'
-HEAL_URL = 'http://vip1715.nhely.hu/nz_start.php'
+HEAL_URL = 'http://zxy1715dk.zxy1715dk.nhely.hu/nz_start.php'  # 2026-12-18: re-activated hosting = vh-97748 @ f6, new free subdomain (old vip1715.nhely.hu dead)
 UUID_PREFIX = '5f1e7a2b'
 UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36'
 
