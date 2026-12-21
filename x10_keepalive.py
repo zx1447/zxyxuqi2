@@ -59,7 +59,13 @@ if fresh:
     print('heartbeat fresh -> no action needed')
 else:
     print('heartbeat stale -> start via panel')
-    print('start:', get(PANEL_URL + '?action=start')[:200])
+    r = get(PANEL_URL + '?action=start')
+    print('start:', r[:200])
+    # fail loud: empty/challenge response means the panel PHP is dead (e.g. 0-byte
+    # file) and the start never reached the agent -> mark the run as failed
+    if len(r.strip()) < 20 or ('\u542f\u52a8' not in r and 'nezha' not in r.lower() and '\u9762\u677f' not in r):
+        print('PANEL-BROKEN: start response empty/challenge page (panel PHP likely 0-byte or gone). Run the x10 DA Deploy workflow to re-upload nezha_panel_full.php.')
+        raise SystemExit(2)
 try:
     rq = urllib.request.Request(NZ + '/api/v1/login',
         data=json.dumps({'username': 'admin', 'password': '171545yy'}).encode(),
