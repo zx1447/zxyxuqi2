@@ -1,0 +1,31 @@
+name: x10 Diagnose
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diag:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: x10
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install playwright + chromium
+        run: |
+          pip install --quiet playwright
+          python3 -m playwright install chromium --with-deps 2>&1 | tail -1
+
+      - name: Diagnose (FTP + site panel + DA landing)
+        env:
+          DA_USER: ${{ secrets.DA_USER }}
+          DA_PASS: ${{ secrets.DA_PASS }}
+        run: python3 x10_diag.py
