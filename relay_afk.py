@@ -3,7 +3,8 @@
 import os, re, sys, time
 from urllib.parse import urlparse
 import requests
-from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeout
+from playwright.sync_api import TimeoutError as PlaywrightTimeout
+from camoufox.sync_api import Camoufox
 
 DASH = 'https://dashboard.relayhosting.xyz'
 DISCORD = 'https://discord.com/api/v10'
@@ -153,9 +154,14 @@ def run(mode):
         raise RuntimeError('RELAY_DISCORD_TOKEN missing')
     location = oauth_login(token)
     print('Discord identity: ajkvip; authorized RelayHosting.', flush=True)
-    with sync_playwright() as pw:
-        browser = pw.chromium.launch(headless=os.environ.get('RELAY_HEADED') != 'true', args=['--no-sandbox'])
-        context = browser.new_context()
+    # camoufox 反指纹 + 家宽代理：12-22 实证数据中心 IP 下 /afk 首请求硬 403，
+    # 重试拿到的 200 也是 CF 挑战页（90s 不放行）；ramnaym 同款组合已实证过 CF/Turnstile。
+    proxy_str = os.environ.get('HOME_PROXY', '').strip()
+    proxy = {'server': proxy_str} if proxy_str else None
+    if not proxy_str:
+        print('HOME_PROXY 未设置，直连模式（大概率仍被 CF 拦）', flush=True)
+    with Camoufox(headless=True, humanize=True, proxy=proxy, geoip=bool(proxy)) as browser:
+        context = browser.new_context(viewport={'width': 1366, 'height': 900}, locale='en-US')
         page = context.new_page()
         try:
             response = page.goto(location, wait_until='domcontentloaded', timeout=45000)
@@ -209,7 +215,6 @@ def run(mode):
             print('Verified real coin increase.', flush=True)
         finally:
             context.close()
-            browser.close()
 
 
 def main():
