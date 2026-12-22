@@ -3,7 +3,7 @@
 import os, re, sys, time
 from urllib.parse import urlparse
 import requests
-from playwright.sync_api import TimeoutError as PlaywrightTimeout
+from playwright.sync_api import TimeoutError as PlaywrightTimeout, Error as PlaywrightError
 from camoufox.sync_api import Camoufox
 
 DASH = 'https://dashboard.relayhosting.xyz'
@@ -42,11 +42,26 @@ def oauth_login(token):
     return location
 
 
+def retry_call(fn, tries=3, wait_s=5):
+    """SPA 重渲染常让读取抛瞬时 playwright Error（context destroyed）；
+    浏览器已关闭类错误不重试。"""
+    for i in range(tries):
+        try:
+            return fn()
+        except PlaywrightTimeout:
+            raise
+        except Exception as e:  # noqa: BLE001
+            if i + 1 >= tries or 'closed' in str(e).lower():
+                raise
+            print(f'  浏览器瞬时错误 {type(e).__name__}，重试 {i + 2}/{tries}', flush=True)
+            time.sleep(wait_s)
+
+
 def require_afk(page):
     u = urlparse(page.url)
     if u.scheme != 'https' or u.netloc != 'dashboard.relayhosting.xyz' or u.path != '/afk':
         raise RuntimeError('Not on authenticated RelayHosting AFK page')
-    text = page.locator('body').inner_text(timeout=12000)
+    text = retry_call(lambda: page.locator('body').inner_text(timeout=12000))
     if 'Verification required' in text or 'Verification failed' in text:
         raise RuntimeError('RelayHosting security verification required')
     if 'AFK Page' not in text or 'Websocket status: Connected!' not in text:
@@ -62,8 +77,8 @@ def balance(page):
     item.wait_for(state='visible', timeout=15000)
     item.click(timeout=10000)
     try:
-        page.wait_for_function("() => /Coins\\s*:\\s*\\d+/.test(document.body.innerText)", timeout=15000)
-        return parse_coins(page.locator('body').inner_text())
+        retry_call(lambda: page.wait_for_function("() => /Coins\\s*:\\s*\\d+/.test(document.body.innerText)", timeout=15000))
+        return parse_coins(retry_call(lambda: page.locator('body').inner_text()))
     finally:
         # 关菜单失败不能丢掉已读到的余额（12-22 实证：humanize 下页面重渲染
         # 会让第二次点击抛 playwright Error，吞掉成功的返回值）
@@ -227,8 +242,13 @@ def main():
     try:
         run(mode)
     except (Exception, KeyboardInterrupt) as e:
-        # Do not print exceptions: they can contain OAuth codes or URLs with credentials.
-        safe = str(e) if isinstance(e, RuntimeError) else type(e).__name__
+        # OAuth codes live in callback URLs; strip query strings before printing.
+        if isinstance(e, RuntimeError):
+            safe = str(e)
+        elif isinstance(e, PlaywrightError):
+            safe = re.sub(r'https?://\S+', lambda m: m.group(0).split('?')[0], str(e))[:200]
+        else:
+            safe = type(e).__name__
         print('FAILED:', safe, flush=True)
         sys.exit(1)
 
