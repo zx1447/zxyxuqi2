@@ -83,11 +83,31 @@ def afk_fingerprint(page):
     return title, flags
 
 
-def open_afk(page, attempts=3, wait_s=25):
-    """进入 /afk：优先 SPA 内部导航（直跳更容易被风控 403），403 带指纹重试。
+def cf_challenge(page):
+    """当前页是否为 Cloudflare 挑战页（区别于真实 AFK 页和站点自己的 verification 页）。"""
+    try:
+        body = page.locator('body').inner_text(timeout=8000)[:600].lower()
+    except Exception:  # noqa: BLE001
+        body = ''
+    if 'verification required' in body or 'verification failed' in body:
+        return False  # 站点自己的校验页，交给 require_afk 报错
+    if 'afk page' in body or 'websocket status' in body:
+        return False  # 真实 AFK 页已加载
+    if 'just a moment' in body or 'cloudflare' in body or 'turnstile' in body or 'verify you are human' in body:
+        return True
+    try:
+        title = (page.title(timeout=5000) or '').lower()
+    except Exception:  # noqa: BLE001
+        title = ''
+    return 'just a moment' in title or 'attention required' in title
 
-    2026-12-07 起站点对 runner 的 /afk 直跳返回 403；有头模式下托管挑战
-    有时会在数十秒内放行，值得重试几次再如实放弃。
+
+def open_afk(page, attempts=3, wait_s=25, challenge_wait_s=90):
+    """进入 /afk：UI 导航优先（直跳更容易被风控 403），403 带指纹重试。
+
+    2026-12-22 实证：/afk 直跳首请求硬 403（无挑战页，边缘 ACL），等 25s
+    重试即返回 200——但那是 Cloudflare 挑战页；有头模式下托管挑战常在
+    数十秒内放行，所以 200 后还要轮询等挑战结束，再如实放弃。
     返回最后一次 HTTP 状态（SPA 内部路由时为 200）。
     """
     last_status = None
@@ -95,23 +115,35 @@ def open_afk(page, attempts=3, wait_s=25):
         if attempt:
             print(f'等待 {wait_s}s 后重试 ({attempt + 1}/{attempts})…', flush=True)
             page.wait_for_timeout(wait_s * 1000)
-        try:
-            link = page.get_by_role('link', name=re.compile(r'\bafk\b', re.I)).first
-            link.wait_for(state='visible', timeout=8000)
-            link.click(timeout=8000)
-            page.wait_for_load_state('domcontentloaded', timeout=20000)
-        except Exception:  # noqa: BLE001 — 没有 AFK 链接或点击失败，回退直跳
-            pass
+        if urlparse(page.url).path != '/afk':
+            try:
+                link = page.get_by_role('link', name=re.compile(r'\bafk\b', re.I)).first
+                link.wait_for(state='visible', timeout=8000)
+                link.click(timeout=8000)
+                page.wait_for_load_state('domcontentloaded', timeout=20000)
+            except Exception:  # noqa: BLE001 — 没有 AFK 链接或点击失败，回退直跳
+                pass
         if urlparse(page.url).path != '/afk':
             response = page.goto(DASH + '/afk', wait_until='domcontentloaded', timeout=45000)
             last_status = response.status if response else None
         else:
             last_status = 200  # SPA 内部路由进入，无独立 HTTP 响应
         print('AFK page HTTP:', last_status, flush=True)
-        if last_status != 403:
+        if last_status == 403:
+            title, flags = afk_fingerprint(page)
+            print('403 fingerprint: title=', title, '; flags=', flags, flush=True)
+            continue
+        deadline = time.monotonic() + challenge_wait_s
+        cleared = False
+        while time.monotonic() < deadline:
+            if not cf_challenge(page):
+                cleared = True
+                break
+            page.wait_for_timeout(10000)
+        if cleared:
             return last_status
         title, flags = afk_fingerprint(page)
-        print('403 fingerprint: title=', title, '; flags=', flags, flush=True)
+        print('Cloudflare challenge not cleared within', challenge_wait_s, 's: title=', title, '; flags=', flags, flush=True)
     return last_status
 
 
