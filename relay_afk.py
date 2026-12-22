@@ -65,7 +65,12 @@ def balance(page):
         page.wait_for_function("() => /Coins\\s*:\\s*\\d+/.test(document.body.innerText)", timeout=15000)
         return parse_coins(page.locator('body').inner_text())
     finally:
-        item.click(timeout=10000)
+        # 关菜单失败不能丢掉已读到的余额（12-22 实证：humanize 下页面重渲染
+        # 会让第二次点击抛 playwright Error，吞掉成功的返回值）
+        try:
+            item.click(timeout=5000)
+        except Exception:  # noqa: BLE001 — 菜单可能已自动收起
+            pass
 
 
 def afk_fingerprint(page):
