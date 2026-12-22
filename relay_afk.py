@@ -67,6 +67,54 @@ def balance(page):
         item.click(timeout=10000)
 
 
+def afk_fingerprint(page):
+    """403 时只记录风控指纹（标题+关键词），不打印页面正文（可能含会话信息）。"""
+    try:
+        title = page.title(timeout=8000)[:80]
+    except Exception:  # noqa: BLE001
+        title = '(no title)'
+    try:
+        body = page.locator('body').inner_text(timeout=8000)[:400].lower()
+    except Exception:  # noqa: BLE001
+        body = ''
+    flags = [word for word in ('cloudflare', 'turnstile', 'captcha', 'verify', 'access denied',
+                               'forbidden', 'vpn', 'proxy', 'datacenter', 'rate limit', 'blocked')
+             if word in body or word in title.lower()]
+    return title, flags
+
+
+def open_afk(page, attempts=3, wait_s=25):
+    """进入 /afk：优先 SPA 内部导航（直跳更容易被风控 403），403 带指纹重试。
+
+    2026-12-07 起站点对 runner 的 /afk 直跳返回 403；有头模式下托管挑战
+    有时会在数十秒内放行，值得重试几次再如实放弃。
+    返回最后一次 HTTP 状态（SPA 内部路由时为 200）。
+    """
+    last_status = None
+    for attempt in range(attempts):
+        if attempt:
+            print(f'等待 {wait_s}s 后重试 ({attempt + 1}/{attempts})…', flush=True)
+            page.wait_for_timeout(wait_s * 1000)
+        try:
+            link = page.get_by_role('link', name=re.compile(r'\bafk\b', re.I)).first
+            link.wait_for(state='visible', timeout=8000)
+            link.click(timeout=8000)
+            page.wait_for_load_state('domcontentloaded', timeout=20000)
+        except Exception:  # noqa: BLE001 — 没有 AFK 链接或点击失败，回退直跳
+            pass
+        if urlparse(page.url).path != '/afk':
+            response = page.goto(DASH + '/afk', wait_until='domcontentloaded', timeout=45000)
+            last_status = response.status if response else None
+        else:
+            last_status = 200  # SPA 内部路由进入，无独立 HTTP 响应
+        print('AFK page HTTP:', last_status, flush=True)
+        if last_status != 403:
+            return last_status
+        title, flags = afk_fingerprint(page)
+        print('403 fingerprint: title=', title, '; flags=', flags, flush=True)
+    return last_status
+
+
 def run(mode):
     token = os.environ.get('RELAY_DISCORD_TOKEN', '')
     if not token:
@@ -87,10 +135,9 @@ def run(mode):
                 raise RuntimeError('Cloudflare challenge on dashboard callback')
             # The callback runs JavaScript to establish the actual panel session.
             page.wait_for_url(re.compile(r'^https://dashboard\.relayhosting\.xyz/(?:dashboard|afk)(?:[/?#]|$)'), timeout=45000)
-            afk_response = page.goto(DASH + '/afk', wait_until='domcontentloaded', timeout=45000)
-            print('AFK page HTTP:', afk_response.status if afk_response else 'no response', flush=True)
-            if afk_response and afk_response.status == 403:
-                raise RuntimeError('AFK page returned HTTP 403; site security verification blocked this runner')
+            afk_status = open_afk(page)
+            if afk_status == 403:
+                raise RuntimeError('AFK page returned HTTP 403 after UI-navigation retries; site security verification blocked this runner')
             try:
                 page.wait_for_function("() => /Websocket status: Connected!|Verification required|Verification failed/i.test(document.body.innerText)", timeout=30000)
             except PlaywrightTimeout:
