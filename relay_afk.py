@@ -225,7 +225,12 @@ def run(mode):
                     print('AFK page and WebSocket still connected.', flush=True)
                     next_report = time.monotonic() + 600
             # The displayed menu is initially populated once; reload to fetch real current balance.
-            page.reload(wait_until='domcontentloaded', timeout=45000)
+            try:
+                page.reload(wait_until='domcontentloaded', timeout=45000)
+            except PlaywrightError:
+                # 12-22 camoufox 实证：AFK 页有活动 WebSocket 时 Firefox reload
+                # 会 NS_BINDING_ABORTED；直接 goto 等价地址兜底。
+                page.goto(DASH + '/afk', wait_until='domcontentloaded', timeout=45000)
             page.wait_for_timeout(6000)
             require_afk(page)
             after = balance(page)
