@@ -1,0 +1,28 @@
+name: Khan Clouds free renewal
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 * * * *'
+permissions:
+  contents: read
+concurrency:
+  group: khanclouds-renew
+  cancel-in-progress: false
+jobs:
+  renew:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: khanclouds
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install 'requests>=2.31,<3'
+      - run: python -m unittest -v
+      - run: python renew_khanclouds.py
+        env:
+          KHAN_EMAIL: ${{ secrets.KHAN_EMAIL }}
+          KHAN_PASSWORD: ${{ secrets.KHAN_PASSWORD }}
+          KHAN_SERVICE_ID: ${{ vars.KHAN_SERVICE_ID }}
