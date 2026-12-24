@@ -1,0 +1,27 @@
+name: PlayerTick server check
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '13 */4 * * *'
+permissions:
+  contents: read
+concurrency:
+  group: playertick-server-check
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: playertick
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install 'requests>=2.31,<3' 'websocket-client>=1.7,<2'
+      - run: python -m unittest -v
+      - run: python check_playertick.py
+        env:
+          PLAYERTICK_API_KEY: ${{ secrets.PLAYERTICK_API_KEY }}
+          PLAYERTICK_SERVER_ID: ${{ vars.PLAYERTICK_SERVER_ID }}
