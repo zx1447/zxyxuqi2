@@ -1,7 +1,7 @@
 name: Sanatan timed coin renewal
 on:
   schedule:
-    - cron: '29 */4 * * *'
+    - cron: '17 1 * * *'
   workflow_dispatch:
 permissions:
   contents: read

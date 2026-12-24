@@ -1,23 +1,44 @@
 name: Sanatan AFK coins
 on:
   schedule:
-    - cron: '7 0 * * *'
+    - cron: '11 0,6,12,18 * * *'
   workflow_dispatch:
     inputs:
       mode:
-        description: 'test verifies one credit; full runs to reserve target'
+        description: 'test verifies one credit; full runs about five hours'
         type: choice
         options: [test, full]
         default: test
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: sanatan-afk
   cancel-in-progress: false
 jobs:
-  afk:
+  guard:
     runs-on: ubuntu-24.04
-    timeout-minutes: 230
+    timeout-minutes: 70
+    outputs:
+      allowed: ${{ steps.guard.outputs.allowed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: sanatan
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'requests>=2.31,<3'
+      - run: python -m unittest -v test_afk_guard
+      - id: guard
+        env:
+          GH_GUARD_TOKEN: ${{ github.token }}
+        run: python sanatan_afk_guard.py
+  afk:
+    needs: guard
+    if: needs.guard.outputs.allowed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 320
     steps:
       - uses: actions/checkout@v4
         with:

@@ -25,11 +25,8 @@ def run():
     token=os.getenv('SANATAN_DASH_TOKEN','').strip()
     if not token: raise RuntimeError('Missing dashboard token')
     test=os.getenv('SANATAN_TEST_MODE')=='1'
-    target=Decimal('100')
     before=balance(token)
     print('Initial coins:',before,flush=True)
-    if before>=target:
-        print('Reserve target reached; no AFK session needed',flush=True);return
     status=get_json('/api/afk/status',token)
     if status.get('active') is True:
         raise RuntimeError('An AFK session is already active; not interrupting it')
@@ -49,7 +46,7 @@ def run():
             page.get_by_role('button',name='Start AFK',exact=True).click(timeout=30000)
             page.get_by_role('button',name='Stop AFK',exact=True).wait_for(timeout=25000)
             print('AFK started through the provider page',flush=True)
-            last=before; start=time.monotonic(); duration=185 if test else 220*60
+            last=before; start=time.monotonic(); duration=185 if test else 5*60*60
             while time.monotonic()-start < duration:
                 page.wait_for_timeout(30000)
                 if not page.evaluate('document.visibilityState === "visible" && !document.hidden && document.hasFocus()'):
@@ -61,8 +58,6 @@ def run():
                     raise RuntimeError('Provider paused or ended AFK')
                 if test and cur>before:
                     print('Real AFK credit verified',flush=True);return
-                if cur>=target:
-                    print('Reserve target reached',flush=True);return
                 if time.monotonic()-start>180 and cur<=before:
                     raise RuntimeError('No actual AFK credit observed after 3 minutes')
             if test:raise RuntimeError('Test ended without verified credit')

@@ -13,7 +13,7 @@ def target_server(data,sid):
     return m[0]
 def need_renew(srv,now):
     if srv.get('status')=='deleted':raise RuntimeError('Server deleted; no renewal')
-    return parse_time(srv['nextRenewalAt']) <= now+timedelta(hours=8)
+    return parse_time(srv['nextRenewalAt']) <= now+timedelta(hours=26)
 def run():
     token=os.getenv('SANATAN_DASH_TOKEN','').strip();sid=os.getenv('SANATAN_SERVER_ID','').strip()
     if not token or not sid:raise RuntimeError('Missing dashboard token or server ID')
@@ -30,7 +30,7 @@ def run():
     srv=target_server(before,sid);old=parse_time(srv['nextRenewalAt']);coins=Decimal(str(before['user']['coins']))
     print('Selected server:',srv.get('name'),'due UTC:',old.isoformat(),'coins:',coins,flush=True)
     if not need_renew(srv,datetime.now(timezone.utc)):
-        print('More than 8 hours remain; no renewal',flush=True);return
+        print('More than 26 hours remain; no renewal',flush=True);return
     if coins<50:raise RuntimeError('Not enough coins for renewal')
     if os.getenv('SANATAN_RENEW_DRY_RUN')=='1':print('Dry run: renewal not sent',flush=True);return
     r=s.post(BASE+'/api/servers/'+requests.utils.quote(sid,safe='')+'/renew',timeout=60,allow_redirects=False)
