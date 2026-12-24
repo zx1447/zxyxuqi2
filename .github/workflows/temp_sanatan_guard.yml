@@ -1,0 +1,30 @@
+name: Sanatan guard temporary verification
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: sanatan
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'requests>=2.31,<3'
+      - name: Verify active AFK prevents overlap
+        env:
+          GH_GUARD_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          python sanatan_afk_guard.py > /tmp/guard.log 2>&1
+          rc=$?
+          set -e
+          cat /tmp/guard.log
+          if [ "$rc" -eq 0 ]; then echo 'ERROR: guard allowed overlap'; exit 1; fi
+          grep -q 'Previous AFK job still active' /tmp/guard.log || exit 1
+          echo 'Verified: guard detects active previous AFK job'
