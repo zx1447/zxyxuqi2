@@ -1,0 +1,76 @@
+name: Blinky one-time renewal
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: blinky-renew
+  cancel-in-progress: false
+jobs:
+  renew:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install 'requests>=2.31,<3' 'cryptography>=42,<47'
+      - name: One-time direct renewal only
+        env:
+          BLINKY_USER: ${{ secrets.BLINKY_USER }}
+          BLINKY_PASS: ${{ secrets.BLINKY_PASS }}
+        run: |
+          python - <<'PY'
+          import base64,datetime,os,re,sys,time
+          import requests
+          from cryptography.hazmat.primitives import serialization
+          from cryptography.hazmat.primitives.asymmetric import padding
+          BASE='https://blinky.baltichost.online';SHORT='f766593e';s=requests.Session()
+          s.headers.update({'Accept':'text/html,application/json;q=0.9','User-Agent':'Blinky-renewal-check/1.0'})
+          def check_response(r,label):
+           print(label, 'HTTP',r.status_code,flush=True)
+           if r.status_code!=200: raise RuntimeError(label+' blocked or unavailable; no bypass attempted')
+           if any(q in r.text.lower() for q in ['m.e.o.w','cf-chl','challenge-platform']):raise RuntimeError(label+' security verification; no bypass attempted')
+          def csrf_page(path):
+           r=s.get(BASE+path,timeout=30,allow_redirects=False);check_response(r,'CSRF page');m=re.search(r'name="csrf-token"\s+content="([^"]+)"',r.text)
+           if not m:raise RuntimeError('CSRF token missing')
+           return {'X-CSRF-Token':m.group(1),'X-Requested-With':'XMLHttpRequest','Accept':'application/json','Referer':BASE+path}
+          def get_data():
+           h=csrf_page('/manage/server/'+SHORT+'/');r=s.get(BASE+'/manage/server/api/'+SHORT+'/renewal',headers=h,timeout=30,allow_redirects=False);check_response(r,'Renewal state');d=r.json().get('data')
+           if not isinstance(d,dict):raise RuntimeError('Invalid renewal state')
+           return d
+          def parse_date(s):
+           if not isinstance(s,str):return None
+           for f in ('%d.%m.%Y %H:%M','%d.%m.%Y %H:%M:%S','%Y-%m-%d %H:%M:%S'):
+            try:return datetime.datetime.strptime(s,f)
+            except ValueError:pass
+           try:
+            d=datetime.datetime.fromisoformat(s.replace('Z','+00:00'))
+            return d.astimezone(datetime.timezone.utc).replace(tzinfo=None) if d.tzinfo else d
+           except ValueError:return None
+          def run():
+           username=os.environ.get('BLINKY_USER','').strip();password=os.environ.get('BLINKY_PASS','')
+           if not username or not password:raise RuntimeError('Blinky credentials missing')
+           r=s.get(BASE+'/auth/login/',timeout=30,allow_redirects=False);check_response(r,'Login page');m=re.search(r'-----BEGIN PUBLIC KEY-----.*?-----END PUBLIC KEY-----',r.text,re.S)
+           if not m:raise RuntimeError('Login public key missing')
+           key=serialization.load_pem_public_key(m.group().encode());encrypted=base64.b64encode(key.encrypt(password.encode(),padding.PKCS1v15())).decode()
+           r=s.post(BASE+'/auth/validator',files={'username':(None,username),'password':(None,encrypted)},headers={'Referer':BASE+'/auth/login/','X-Requested-With':'XMLHttpRequest'},timeout=30,allow_redirects=False);check_response(r,'Login')
+           if 'success' not in r.text:raise RuntimeError('Login not confirmed')
+           before=get_data();old=before.get('expiration_date');print('Before:',old,'days:',before.get('days_until_expiration'),'can_renew:',before.get('can_renew'),flush=True)
+           if before.get('can_renew') is not True:
+            if before.get('can_renew') is False:print('Not eligible; no renewal request');return
+            raise RuntimeError('Renewal eligibility unknown')
+           if parse_date(old) is None:raise RuntimeError('Cannot parse old due date; no renewal request')
+           h=csrf_page('/manage/server/'+SHORT+'/renewal');r=s.post(BASE+'/manage/server/api/'+SHORT+'/renewal/renew',data={'csrf_token':h['X-CSRF-Token']},headers=h,timeout=60,allow_redirects=False);check_response(r,'Renewal submission')
+           try:result=r.json()
+           except ValueError:raise RuntimeError('Renewal response not JSON; inspect status manually')
+           print('Renewal API success:',result.get('success'),flush=True);time.sleep(3)
+           after=get_data();new=after.get('expiration_date');print('After:',new,flush=True)
+           if parse_date(new) is None or parse_date(new)<=parse_date(old):raise RuntimeError('Expiry extension not verified')
+           print('Renewal verified: expiry extended',flush=True)
+          try:run()
+          except Exception as e:
+           if isinstance(e,RuntimeError):print('ERROR:',str(e),flush=True)
+           else:print('ERROR:',type(e).__name__,flush=True)
+           sys.exit(1)
+          PY
