@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   afk:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 230
     steps:
       - uses: actions/checkout@v4
