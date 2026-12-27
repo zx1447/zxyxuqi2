@@ -1,0 +1,27 @@
+name: LismoCloud Free Renewal
+on:
+  schedule:
+    - cron: '37 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: lismocloud-renew
+  cancel-in-progress: false
+jobs:
+  renew:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: lismocloud
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install 'requests>=2.32,<3' 'beautifulsoup4>=4.12,<5'
+      - run: python lismo_renew.py
+        env:
+          LISMO_EMAIL: ${{ secrets.LISMO_EMAIL }}
+          LISMO_PASSWORD: ${{ secrets.LISMO_PASSWORD }}
+          LISMO_SERVICE_ID: ${{ vars.LISMO_SERVICE_ID }}
