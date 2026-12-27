@@ -9,7 +9,7 @@ USER = os.environ['DA_USER']; PASS = os.environ['DA_PASS']
 UUID = '1cf35238-5797-4015-d139-a35c652e1eda'
 PANEL_URL = 'http://maikeyy.x10.mx/nezha_panel_full.php'
 SITE = 'http://maikeyy.x10.mx/'
-PHP_SRC = '/home/runner/work/zxyxuqi2/zxyxuqi2/nezha_panel_full.php'
+PHP_SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'nezha_panel_full.php')
 UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36'
 
 ERR_PROBE = '''<?php
