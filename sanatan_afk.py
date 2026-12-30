@@ -6,6 +6,7 @@ import time
 from decimal import Decimal
 import requests
 from playwright.sync_api import sync_playwright
+from sanatan_afk_config import check_public_config
 
 BASE = 'https://freedash.sanatanhost.in'
 
@@ -25,6 +26,7 @@ def run():
     token=os.getenv('SANATAN_DASH_TOKEN','').strip()
     if not token: raise RuntimeError('Missing dashboard token')
     test=os.getenv('SANATAN_TEST_MODE')=='1'
+    check_public_config()
     before=balance(token)
     print('Initial coins:',before,flush=True)
     status=get_json('/api/afk/status',token)
