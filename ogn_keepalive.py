@@ -38,7 +38,7 @@ WANT = [u.strip() for u in os.environ.get("OGN_SERVER_UUIDS", "").split(",") if 
 DWELL_MIN = float(os.environ.get("OGN_DWELL_MINUTES", "350") or 0)
 EXTEND_AT = int(os.environ.get("OGN_EXTEND_AT_SEC", "60") or 60)
 MODE = os.environ.get("OGN_MODE", "act").strip().lower()
-STATE_OK = {"running", "starting"}
+OFFLINE_STATES = {"offline", "stopped"}
 MAX_SLEEP = 300
 
 
@@ -49,7 +49,7 @@ def log(m):
 # ---------------- 调度（纯函数，可单测） ----------------
 def plan(state, snap, now):
     """返回 (action, wake_in_seconds)。
-    action: ok | start | extend | wait_expire | none
+    action: ok | start | extend | wait_expire | none | unknown
     """
     clock = (snap or {}).get("clock") or {}
     pl = (snap or {}).get("plan") or {}
@@ -57,8 +57,13 @@ def plan(state, snap, now):
     max_ext = pl.get("max_extensions") or 0
     deadline_ms = clock.get("session_deadline")
 
-    if state not in STATE_OK:
+    # A missing, malformed or unknown state is not evidence of offline.
+    if state in OFFLINE_STATES:
         return "start", 30
+    if state == "starting":
+        return "none", 60
+    if state != "running":
+        return "unknown", 60
 
     if not deadline_ms:
         # 没拿到 deadline（会话未登记），用 limit-elapsed 兜底
@@ -196,6 +201,10 @@ def main():
                 left = f"{(dl/1000-time.time())/60:.1f}min" if dl else "?"
                 log(f"[{name}] 状态={state} 剩余={left} 续期={clock.get('extensions_used')}/{pl.get('max_extensions')} → {action}")
 
+                if action == "unknown":
+                    log("    ⚠️ 状态未知或不安全，跳过启动和续期，稍后重查")
+                    fails += 1
+                    continue
                 if MODE == "probe" or action in ("ok", "none", "wait_expire"):
                     continue
                 if action == "start":
@@ -209,12 +218,9 @@ def main():
                         log(f"    ➕ extend 成功 → {str(d)[:120]}")
                     else:
                         log(f"    ⚠️ extend {st} {str(d)[:160]}")
-                        if st == 409:
-                            # 会话已经到期了，直接转启动
-                            st2, _ = api(op, f"/api/client/servers/{uuid}/power", "POST", {"action": "start"})
-                            log(f"    🚀 start（续期太晚，改换新会话）→ {st2}")
-                        else:
-                            fails += 1
+                        # A 409 does not establish that the server is offline.
+                        log("    ⚠️ 续期未确认；不直接启动，等待下一次状态检查")
+                        fails += 1
             except Exception as e:  # noqa: BLE001
                 log(f"[{name}] ❌ {e}")
                 fails += 1

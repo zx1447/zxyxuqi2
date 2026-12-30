@@ -5,7 +5,9 @@
 ## 策略：能续就精准续，不能续就点启动
 
 ```
-1. 离线/到点停机            → POST /power {"action":"start"}
+1. 明确 offline/stopped     → POST /power {"action":"start"}
+   查询失败/状态未知/其他状态 → 不启动、不续期，稍后重查（本轮标记异常）
+   starting                  → 等待，不重复启动、不续期
 2. running 且剩余 ≤60s 且 extensions_used < max_extensions
                             → POST /ogn-session/extend（窗口是最后 600s，脚本精确等在 deadline-60s）
 3. 续期额度用尽（2/2）      → 等会话自然到期 → 再 start（换新会话，续期次数清零）
@@ -48,3 +50,5 @@ OGN_MODE            probe = 只读打印计划
 
 单会话 12h，但 GitHub 单个 job 最多 6h，所以一轮驻留 350 分钟 + cron 每 6 小时一次：
 两轮之间只有 10 分钟空档，靠下一轮接管。这样续期能精确落在窗口内。
+
+安全保护：状态查询超时、缺失或未知时不发送启动或续期请求；续期返回 409 也不直接启动，等待下一次重新读取状态。正在运行的旧版任务需退出或取消后才会使用新版。
