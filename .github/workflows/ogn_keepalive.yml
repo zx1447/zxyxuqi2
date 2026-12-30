@@ -43,6 +43,9 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: 状态安全测试
+        run: python3 -m unittest -v test_ogn_keepalive.py
+
       - name: 续期 / 启动守护
         env:
           OGN_DISCORD_TOKEN: ${{ secrets.OGN_DISCORD_TOKEN }}
