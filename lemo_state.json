@@ -1,15 +1,15 @@
 {
-  "afk_credits": 19482,
+  "afk_credits": 19486,
   "cap_detected_at": "2026-11-20 07:49:36",
-  "claimed_today": 8,
-  "credits": 19532,
+  "claimed_today": 4,
+  "credits": 19536,
   "daily_limit": 1000,
-  "last_claim_time": "2026-12-30 00:48:03",
-  "last_claim_timestamp": 1798562883,
+  "last_claim_time": "2026-12-30 15:08:18",
+  "last_claim_timestamp": 1798614498,
   "last_error": "HTTPSConnectionPool(host='app.lemonhost.me', port=443): Max retries exceeded with url: /api/client/account (Caused by ConnectTimeoutError(<HTTPSConnection(host='app.lemonhost.me', port=443) at 0x7cfe24e4be30>, 'Connection to app.lemonhost.me timed out. (connect timeout=30)'))",
   "last_status": "cooldown",
   "session_id": "afk-b5aa092e19a946a2886051597cdba532",
-  "total_claims": 18563,
-  "updated_at": "2026-12-30 00:48:32",
+  "total_claims": 18567,
+  "updated_at": "2026-12-30 15:08:47",
   "username": "alejandro"
 }
